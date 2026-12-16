@@ -12,6 +12,7 @@
  * 支持心跳检测（ping/pong）。
  */
 
+import http from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { attachGuandan } from './guandan.js';
 
@@ -23,7 +24,28 @@ process.on('unhandledRejection', (reason) => {
   console.error('[ChessKids] 未处理的 Promise 拒绝（服务器继续运行）:', reason);
 });
 
-const PORT = 3001;
+const PORT = Number(process.env.PORT) || 3001;
+// 生产环境建议保持 127.0.0.1（仅反代可达），本地联调可 HOST=0.0.0.0
+const HOST = process.env.HOST || '0.0.0.0';
+
+/** 等待中（不足 2 人）房间的空闲回收时间 */
+const RELAY_ROOM_TTL_MS = 30 * 60 * 1000;
+/** 房间回收扫描间隔 */
+const ROOM_SWEEP_INTERVAL = 60 * 1000;
+
+/** 当前中继协议支持的棋种 */
+const GAME_KINDS = new Set(['chess', 'xiangqi']);
+
+/**
+ * 规范化棋种：显式 game 优先，其次按房间码前缀推断，
+ * 缺省 xiangqi 以兼容旧客户端（历史上中继只服务中国象棋）。
+ */
+function normalizeGame(game, roomCode) {
+  if (typeof game === 'string' && GAME_KINDS.has(game)) return game;
+  const upper = String(roomCode || '').toUpperCase();
+  if (upper.startsWith('C-')) return 'chess';
+  return 'xiangqi';
+}
 
 // ===== 房间管理 =====
 
@@ -40,14 +62,18 @@ function generateRoomCode() {
 /**
  * 房间数据结构
  * @property {string} code       - 房间码
+ * @property {string} game       - 棋种 'chess' | 'xiangqi'
  * @property {Map} players       - WebSocket -> { color, name } 映射
  * @property {string} turn       - 当前回合 'w' | 'b'
+ * @property {number} createdAt  - 创建时间（用于等待中房间的空闲回收）
  */
-function createRoom(code) {
+function createRoom(code, game) {
   return {
     code,
+    game,
     players: new Map(),
     turn: 'w',
+    createdAt: Date.now(),
   };
 }
 
@@ -88,10 +114,40 @@ function sendTo(client, message) {
 
 // ===== WebSocket 服务器 =====
 
-// maxPayload：限制单条消息大小（语音 base64 上限 96KB + 余量），防止恶意超大消息撑爆内存
-const wss = new WebSocketServer({ port: PORT, maxPayload: 128 * 1024 });
+// 显式 HTTP server：承载 /healthz 探活，同时供 ws 挂载 Upgrade
+const httpServer = http.createServer((req, res) => {
+  if (req.method === 'GET' && (req.url === '/healthz' || req.url === '/health')) {
+    const roomsByGame = {};
+    let waiting = 0;
+    for (const room of rooms.values()) {
+      roomsByGame[room.game] = (roomsByGame[room.game] || 0) + 1;
+      if (room.players.size < 2) waiting += 1;
+    }
+    const body = JSON.stringify({
+      ok: true,
+      uptimeSec: Math.round(process.uptime()),
+      sockets: wss.clients.size,
+      rooms: { total: rooms.size, waiting, byGame: roomsByGame },
+      heartbeatIntervalMs: HEARTBEAT_INTERVAL,
+      roomTtlMs: RELAY_ROOM_TTL_MS,
+    });
+    res.writeHead(200, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(body);
+    return;
+  }
+  res.writeHead(426, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('WebSocket endpoint only. Use ws(s)://<host>/ws');
+});
 
-console.log(`[ChessKids] 联网对战服务器已启动，端口 ${PORT}`);
+// maxPayload：限制单条消息大小（语音 base64 上限 96KB + 余量），防止恶意超大消息撑爆内存
+const wss = new WebSocketServer({ server: httpServer, maxPayload: 128 * 1024 });
+
+httpServer.listen(PORT, HOST, () => {
+  console.log(`[ChessKids] 联网对战服务器已启动: ws://${HOST}:${PORT} ，探活 http://${HOST}:${PORT}/healthz`);
+});
 
 wss.on('connection', (ws) => {
   console.log('[ChessKids] 新客户端连接');
@@ -127,31 +183,44 @@ wss.on('connection', (ws) => {
           code = generateRoomCode();
         } while (rooms.has(code));
 
-        const room = createRoom(code);
+        const game = normalizeGame(msg.game, msg.roomCode);
+        const room = createRoom(code, game);
         room.players.set(ws, { color: 'w', name: msg.name || '玩家1' });
         rooms.set(code, room);
         socketRoom.set(ws, code);
 
-        console.log(`[ChessKids] 房间已创建: ${code}`);
+        console.log(`[ChessKids] 房间已创建: ${code} (${game})`);
         sendTo(ws, {
           type: 'ROOM_CREATED',
           roomCode: code,
           color: 'w',
+          game,
         });
         break;
       }
 
       // ===== 加入房间 =====
       case 'JOIN_ROOM': {
-        const code = (msg.roomCode || '').toUpperCase();
+        // 兼容带前缀的房间码（C-XXXXXX / X-XXXXXX），服务端统一使用 6 位码
+        const code = String(msg.roomCode || '').trim().toUpperCase().replace(/^[A-Z]-/, '');
         const room = rooms.get(code);
 
         if (!room) {
-          sendTo(ws, { type: 'JOIN_ERROR', message: '房间不存在' });
+          sendTo(ws, { type: 'JOIN_ERROR', code: 'ROOM_NOT_FOUND', message: '房间不存在' });
+          break;
+        }
+        // 棋种校验：避免国际象棋/中国象棋房间码空间重叠导致串房
+        const reqGame = typeof msg.game === 'string' ? msg.game : null;
+        if (reqGame && GAME_KINDS.has(reqGame) && room.game !== reqGame) {
+          sendTo(ws, {
+            type: 'JOIN_ERROR',
+            code: 'GAME_MISMATCH',
+            message: '房间不存在（棋种不匹配）',
+          });
           break;
         }
         if (room.players.size >= 2) {
-          sendTo(ws, { type: 'JOIN_ERROR', message: '房间已满' });
+          sendTo(ws, { type: 'JOIN_ERROR', code: 'ROOM_FULL', message: '房间已满' });
           break;
         }
 
@@ -165,6 +234,7 @@ wss.on('connection', (ws) => {
           type: 'JOIN_SUCCESS',
           roomCode: code,
           color,
+          game: room.game,
         });
 
         // 通知房间内已有玩家：对手已加入
@@ -348,7 +418,7 @@ function handleLeave(ws) {
 
 const HEARTBEAT_INTERVAL = 30000;
 
-setInterval(() => {
+const heartbeatTimer = setInterval(() => {
   wss.clients.forEach((ws) => {
     if (ws.isAlive === false) {
       // 未响应上一次 ping，终止连接
@@ -360,15 +430,55 @@ setInterval(() => {
     ws.ping();
   });
 }, HEARTBEAT_INTERVAL);
+// 不要为心跳定时器单独保活进程，否则 SIGTERM 后进程无法自然退出
+heartbeatTimer.unref?.();
+
+// ===== 房间回收 =====
+// 空房立即销毁（handleLeave 已处理）；等待中（<2 人）房间超过 TTL 回收，
+// 避免长时间无人加入的房间常驻内存（对齐 guandan.js 的回收策略）
+
+const roomSweepTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [code, room] of rooms) {
+    if (room.players.size === 0) {
+      rooms.delete(code);
+      continue;
+    }
+    if (room.players.size < 2 && now - room.createdAt > RELAY_ROOM_TTL_MS) {
+      for (const client of room.players.keys()) {
+        socketRoom.delete(client);
+        sendTo(client, { type: 'ERROR', code: 'ROOM_EXPIRED', message: '房间等待超时，已关闭' });
+      }
+      rooms.delete(code);
+      console.log(`[ChessKids] 房间 ${code} 等待超时已回收`);
+    }
+  }
+}, ROOM_SWEEP_INTERVAL);
+roomSweepTimer.unref?.();
 
 // ===== 优雅关闭 =====
 
-process.on('SIGINT', () => {
-  console.log('\n[ChessKids] 服务器正在关闭...');
-  wss.clients.forEach((ws) => {
-    sendTo(ws, { type: 'ERROR', message: '服务器已关闭' });
-    ws.close();
+let shuttingDown = false;
+
+function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\n[ChessKids] 收到 ${signal}，服务器正在关闭...`);
+
+  clearInterval(heartbeatTimer);
+  clearInterval(roomSweepTimer);
+
+  for (const client of wss.clients) {
+    sendTo(client, { type: 'ERROR', code: 'SERVER_CLOSING', message: '服务器已关闭' });
+    try { client.close(1001, 'server shutdown'); } catch { /* 忽略 */ }
+  }
+
+  wss.close(() => {
+    httpServer.close(() => process.exit(0));
   });
-  wss.close();
-  process.exit(0);
-});
+  // 兜底：3 秒内未能关闭则强制退出
+  setTimeout(() => process.exit(0), 3000).unref?.();
+}
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
