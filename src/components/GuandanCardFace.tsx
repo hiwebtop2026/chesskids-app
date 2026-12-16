@@ -89,7 +89,7 @@ export const GuandanCardFace = memo(function GuandanCardFace({
     zIndex: dealIndex + 1,
   } as CSSProperties;
 
-  const rankText = card.k !== undefined ? (card.k === 1 ? 'JOKER' : 'joker') : rankName(card.r);
+  const rankText = card.k !== undefined ? (card.k === 1 ? '大' : '小') : rankName(card.r);
 
   if (!hand) {
     return (

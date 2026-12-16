@@ -3,6 +3,7 @@ import { enterFullscreen, exitFullscreen } from '../utils/fullscreen';
 import { openGameWindow } from '../utils/gameWindow';
 import { playGdBombEffect, playGdWinEffect } from '../utils/gdEffects';
 import { GuandanCardFace, describePlay } from '../components/GuandanCardFace';
+import { GuandanResultPanel } from '../components/GuandanResultPanel';
 import {
   playGdSfx, gdVibrate, unlockGdAudio,
   isGdSfxOn, setGdSfxOn, isGdVibrateOn, setGdVibrateOn,
@@ -676,6 +677,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
   const dealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastHandLenRef = useRef(0);
   const winFxRef = useRef(false);
+  const levelBeforeRef = useRef(2);
 
   // ===== AI 难度与自适应学习 =====
   const [aiDifficulty] = useState<GDAIDifficulty | 'auto'>('auto');
@@ -732,6 +734,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     recordRef.current = [];
     preSortRef.current = null;
     setSortMode('rank');
+    levelBeforeRef.current = prevLevel ?? 2;
     const deck = shuffle(buildDeck());
     const hands: GCard[][] = [[], [], [], []];
     deck.forEach((c, i) => hands[i % 4].push(c));
@@ -1293,6 +1296,36 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     [me, game?.level, sortScheme],
   );
 
+  // 窄屏（竖屏手机）：手牌拆两行，步长翻倍 → 角标不再被下一张压掉
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches);
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 640px)');
+    const on = () => setNarrow(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  // 窄屏：每行最多 9 张 → 步长可达牌宽 85%（参考图可见率），角标不再被压
+  const handRows = useMemo(() => {
+    if (!narrow || sortedHand.length <= 9) return [sortedHand];
+    const rowCount = Math.ceil(sortedHand.length / 9);
+    const per = Math.ceil(sortedHand.length / rowCount);
+    const rows: GCard[][] = [];
+    for (let i = 0; i < sortedHand.length; i += per) rows.push(sortedHand.slice(i, i + per));
+    return rows;
+  }, [sortedHand, narrow]);
+
+  // 手牌坞实测高度 → 写进 --gd-hand-h，让悬浮操作区始终贴在牌面上方
+  const [handEl, setHandEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const table = tableRef.current;
+    if (!handEl || !table) return;
+    const apply = () => table.style.setProperty('--gd-hand-h', `${Math.round(handEl.getBoundingClientRect().height)}px`);
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(handEl);
+    return () => ro.disconnect();
+  }, [handEl]);
+
   // 新一局/进贡后手牌变多 → 清空上一次的预选，避免残留 id 选错牌
   useEffect(() => {
     const len = me.length;
@@ -1333,6 +1366,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
       <div className="gd-play-area">
         {plays.map((pl) => {
           const isLatest = game.lastPlayBy === pl.player && !game.roundEnded;
+          const info = analyzePlay(pl.cards, game.level);
           return (
             <div
               key={`${pl.player}-${pl.cards[0]?.id ?? 0}-${pl.cards.length}`}
@@ -1344,6 +1378,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
                   <GuandanCardFace key={c.id} card={c} level={game.level} size="mini" />
                 ))}
               </div>
+              {info && <span className="gd-play-type">{describePlay(info)}</span>}
             </div>
           );
         })}
@@ -1400,7 +1435,6 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     return order;
   })();
   const myTeamWin = finalOrder.length > 0 && (finalOrder[0] === 0 || finalOrder[0] === 2);
-  const RANK_TITLES = ['🏆 头游', '二游', '三游', '末游'];
 
   // 对家明牌（头游后统一渲染，人机 / 联机共用同一套小牌面）
   const renderPartnerCards = (seat: number) => {
@@ -1432,19 +1466,14 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     );
   };
 
-  // 扇形/弧线参数：牌多时更平，牌少时更明显
-  const fanDeg = sortedHand.length >= 20 ? 0.35 : sortedHand.length >= 12 ? 0.55 : 0.8;
-  const mid = (sortedHand.length - 1) / 2;
-  const arcOf = (i: number) => {
-    if (sortedHand.length < 8) return 0;
-    const t = mid === 0 ? 0 : (i - mid) / mid;
-    return Math.round(t * t * (sortedHand.length >= 20 ? 10 : 7));
+  // 扇形/弧线：每行独立计算（窄屏两行时每行各自成弧）
+  const arcOf = (row: GCard[]) => (i: number) => {
+    if (row.length < 8) return 0;
+    const m = (row.length - 1) / 2;
+    const t = m === 0 ? 0 : (i - m) / m;
+    return Math.round(t * t * (row.length >= 20 ? 5 : 4));
   };
-  // 选中牌在排序中的位置：用于给其右侧的牌让出缝隙（每次只算一次）
-  const selectedPositions = sortedHand.reduce<number[]>((acc, c, i) => {
-    if (selected.includes(c.id)) acc.push(i);
-    return acc;
-  }, []);
+  const fanOf = (len: number) => (len >= 20 ? 0.35 : len >= 12 ? 0.55 : 0.8);
 
   return (
     <div ref={tableRef} className={`gd-table gd3-stage ${floating ? 'gd-floating' : ''} ${!isMyTurn ? 'gd-watching' : ''}`} onClick={requestFullscreenOnGesture}>
@@ -1620,7 +1649,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
 
       {/* 手牌区：按类型竖排 / 普通排序（27 张自适应单行 + 扇形 + 选中留缝） */}
       {sortMode === 'grouped' ? (
-        <div className="gd-hand gd-hand-grouped">
+        <div className="gd-hand gd-hand-grouped" ref={setHandEl}>
           {groupedHand.map((g, gi) => (
             <div className="gd-hand-group" key={gi}>
               <div className="gd-hand-group-cards">
@@ -1646,22 +1675,27 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
           {me.length === 0 && <div className="gd-hand-empty">牌已出完</div>}
         </div>
       ) : (
-        <div
-          className={`gd-hand ${dealing ? 'gd-dealing' : ''}`}
-          style={{ ['--gd-n' as string]: sortedHand.length } as CSSProperties}
-        >
-          {sortedHand.map((c, i) => (
-            <GuandanCardFace
-              key={c.id}
-              card={c}
-              level={game.level}
-              selected={selected.includes(c.id)}
-              dealIndex={i}
-              shift={selectedPositions.filter((p) => p < i).length * 9}
-              rotate={(i - mid) * fanDeg}
-              arc={arcOf(i)}
-              onToggle={toggleCard}
-            />
+        <div ref={setHandEl} className={`gd-hand ${dealing ? 'gd-dealing' : ''}`}>
+          {handRows.map((row, ri) => (
+            <div
+              className="gd-hand-row"
+              key={ri}
+              style={{ ['--gd-n' as string]: row.length } as CSSProperties}
+            >
+              {row.map((c, i) => (
+                <GuandanCardFace
+                  key={c.id}
+                  card={c}
+                  level={game.level}
+                  selected={selected.includes(c.id)}
+                  dealIndex={ri * 14 + i}
+                  shift={row.slice(0, i).filter((x) => selected.includes(x.id)).length * 9}
+                  rotate={(i - (row.length - 1) / 2) * fanOf(row.length)}
+                  arc={arcOf(row)(i)}
+                  onToggle={toggleCard}
+                />
+              ))}
+            </div>
           ))}
           {sortedHand.length === 0 && <div className="gd-hand-empty">牌已出完</div>}
         </div>
@@ -1703,28 +1737,22 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
         </div>
       )}
 
-      {/* 结算/升级弹层：名次榜 + 升级徽章 + 胜利烟花 */}
+      {/* 结算/升级弹层：独立组件（名次榜 + 升级 + 连胜/ELO + 复盘） */}
       {game.phase === 'over' && (
         <div className="gd-overlay">
           <div className={`gd-overlay-card ${myTeamWin ? 'gd-overlay-win-card' : ''}`}>
-            <h2>{game.resultText}</h2>
-            <p className="gd-overlay-level">
-              当前级别：<b>过 {rankName(game.level)}</b>
-              {game.level > 2 && myTeamWin && <span className="gd-up-badge">升级成功</span>}
-            </p>
-            {myTeamWin ? <p className="gd-overlay-win">🎉 恭喜！我方获胜！</p> : <p className="gd-overlay-lose">再接再厉，加油！</p>}
-            <div className="gd-rank-list">
-              {finalOrder.map((seat, i) => (
-                <div key={seat} className={`gd-rank-item ${seat === 0 || seat === 2 ? 'gd-rank-mine' : ''}`} style={{ animationDelay: `${i * 70}ms` }}>
-                  <span className="gd-rank-no">{i + 1}</span>
-                  <span>{NAMES[seat]}</span>
-                  <span className="gd-rank-title">{RANK_TITLES[i]}</span>
-                </div>
-              ))}
-            </div>
-            <div className="gd-overlay-btns">
-              <button className="gd-btn gd-btn-primary" onClick={() => startNew(game.level, game.aStrikes || 0, game.tributePlan, game.finished[0])}>开始下一局</button>
-            </div>
+            <GuandanResultPanel
+              resultText={game.resultText}
+              level={game.level}
+              levelBefore={levelBeforeRef.current}
+              win={myTeamWin}
+              order={finalOrder.map((seat) => ({ name: NAMES[seat], mine: seat === 0 || seat === 2 }))}
+              moves={recordRef.current}
+              seatNames={NAMES}
+              profile={learningProfile}
+              nextLabel="开始下一局"
+              onNext={() => startNew(game.level, game.aStrikes || 0, game.tributePlan, game.finished[0])}
+            />
           </div>
         </div>
       )}

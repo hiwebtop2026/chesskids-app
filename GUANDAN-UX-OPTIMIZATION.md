@@ -372,3 +372,71 @@ HUD（打X / 变牌 / 我方张数 / 对方张数）  min-height 58px   ← css:
 | 倒计时 / AI 节奏 | `GuandanOnlineGame.tsx:859-883`、`GuandanGame.tsx:1188-1240` |
 | 旧版掼蛋样式 | `global.css:6936-8064`（`.gd-latest` 7394、`.gd-play-card` 7358） |
 | 全局样式引入 | `main.tsx:8-9` |
+
+---
+
+# 落地记录（本轮实现与验收）
+
+> 按 812×375 参考规格拆解 + 原清单优先级落地。只改掼蛋相关代码，未碰 `renders/`、`scripts/`、`CHANGELOG-xiangqi.md`，未改服务端与规则引擎。
+
+## A. 规格对齐结果
+
+| 指标 | 参考规格 | 改造前 | 现在 | 说明 |
+|---|---|---|---|---|
+| 横屏手牌牌宽 | 53×89 pt | 40（横屏断点） | **53** | `--gd-card-w` 统一驱动，横屏 53 / 竖屏 38 |
+| 横屏 27 张步长 | 45（85%） | 18（45%） | **28** | 812px 宽放 27 张必然压缩；牌数 ≤14 时封顶 45（85%） |
+| 横屏 可见率 | 85% | 45% | **53%（27 张）/ 85%（≤14 张）** | 步长 = min(牌宽×0.85, 可容纳步长) |
+| 角标遮挡 | 不可遮挡 | 被下一张压掉 | **0 张遮挡** | 大王/小王角标改横向短标（大/小），去掉竖排 + ★ |
+| 对局可视区 | 全幅桌布，控件悬浮 | 245/375 = 65% 被分区占用（对局区 35%） | **76%** | HUD/操作区/手牌全部浮到桌布上，牌桌占满整屏 |
+| 竖屏 27 张 | — | 单行溢出/需横滚 | **3 行 × 9 张，步长 32（84%）** | 每行 ≤9 张，竖屏 390 下 0 遮挡，对局区 78% |
+
+## B. 改动清单
+
+| 文件 | 类型 | 内容 |
+|---|---|---|
+| `src/components/GuandanCardFace.tsx` | 新增 | 统一牌面组件（hand / mini 两态）：手牌不再渲染被压叠遮住的右下角，大小王角标改「大/小」，`memo` 化 + CSS 变量驱动扇形/弧线/留缝 |
+| `src/components/GuandanResultPanel.tsx` | 新增 | 独立结算面板：名次榜（头游→末游、本方高亮）、升级/回落级数与徽章、ELO / 当前连胜 / 最高连胜、本局最近 6 手复盘 |
+| `src/utils/gdSound.ts` | 新增 | WebAudio 合成音效（发牌/选牌/出牌/不出/炸弹/轮到你/倒计时/胜负），零版权素材；震动 `navigator.vibrate`；开关持久化在 `gd_sfx` / `gd_vibrate` |
+| `src/utils/gdEffects.ts` | 修改 | 新增 `playGdWinEffect()`：结算胜利金色烟花（1.8s） |
+| `src/modules/GuandanGame.tsx` | 修改 | 手牌自适应两/三行 + 扇形 + 选中留缝；牌型即时胶囊；等对手可预选；发牌错峰动画与音效；非法出牌抖动；AI 思考指示（520–880ms 抖动）；席位张数常显 + 环形进度；出牌区牌型标签；结算改用独立面板；删除 8 个隐藏装饰节点与 `GD_ZONES`；`useMemo` 排序/分组 |
+| `src/modules/GuandanOnlineGame.tsx` | 修改 | 同上视觉/交互改造；**改为直接从 `engine/guandan/core` 导入**，不再 `import` 单机模块（联机 chunk 不再打包单机 AI + 学习档案）；15s 倒计时期间重渲染只重算必要节点 |
+| `src/styles/guandan-stage.css` | 修改 | 悬浮布局（HUD / 操作区 / 手牌坞 absolute + `--gd-hand-h` 实测）；`--gd-step` 自适应步长（85% 上限）；发牌 `gd3-deal`（独立 `translate/scale`，不覆盖扇形 transform）；出牌区入场 + 最新一手金色描边；“对家明牌”改浮层；竖屏 HUD 右对齐避让 ☰；席位胶囊省略号；`-webkit-backdrop-filter` 补齐 + 小屏关毛玻璃；结算面板与复盘样式 |
+| `src/main.tsx` | 修改 | 移除全局 `guandan-stage.css` 引入，改由两个掼蛋模块按需引入（Vite 拆成 `guandan-stage-*.css` 异步 chunk） |
+
+## C. 验收结果
+
+命令：`npm run lint`（tsc --noEmit）通过；`npm run build` 通过（`index.js` 220.98 kB / gzip 73.8 kB，掼蛋样式已成独立异步 CSS）。
+
+Playwright（812×375 与 390×844，真实 Chrome）：
+
+```
+PASS  landscape812x375 手牌全见且不越界   n=27 53px step=28 bottom=372.1/375
+PASS  landscape812x375 角标不被下一张压掉  遮挡=0
+PASS  landscape812x375 牌宽=53pt          实测 53
+PASS  landscape812x375 对局可视区占比     76%（HUD 33px 浮层 / 操作区 41px / 手牌 89px）
+PASS  landscape812x375 选牌即时牌型提示    "单张 1 张 · 压不过上家"
+PASS  landscape812x375 出牌区牌型标签      "顺子 5 张"
+PASS  landscape812x375 最新一手金色高亮    border=rgba(232,196,119,.55)
+PASS  landscape812x375 对手回合可预选      等待态选中 1 张
+PASS  landscape812x375 无控制台报错        0
+PASS  iphone390 手牌全见且不越界          3 行 × 9 张，step=32（84%），bottom=837/844
+PASS  iphone390 角标不被下一张压掉        遮挡=0/0/0
+PASS  iphone390 对局可视区占比            78%（手牌 185px）
+PASS  iphone390 选牌/牌型标签/最新一手/预选/报错  全部通过
+PASS  iphone390 结算面板                  "双下！升 3 级" 过 5 · 升 3 级 / 名次 4 / ELO 1016 · 连胜 1 · 最高连胜 1 / 复盘 6 条（另一次整局为负方：「对方双下，升 3 级」ELO 984 · 连胜 0，同样完整）
+```
+
+整局自动对局（提示→出牌→不出循环到 `phase=over`）验证了结算面板与升级、连胜、复盘的完整数据链路；联机大厅 `?popup=gd-online` 冒烟通过（引擎解耦未破坏联机）。
+
+截图：
+
+- 横屏：[landscape812x375-final.png](computer:///workspace/chesskids-app-9u8lmg47/screenshots/landscape812x375-final.png)、[选中态](computer:///workspace/chesskids-app-9u8lmg47/screenshots/landscape812x375-final-select.png)
+- 竖屏：[iphone390-final.png](computer:///workspace/chesskids-app-9u8lmg47/screenshots/iphone390-final.png)、[选中态](computer:///workspace/chesskids-app-9u8lmg47/screenshots/iphone390-final-select.png)
+- 结算：[iphone390-5-result.png](computer:///workspace/chesskids-app-9u8lmg47/screenshots/iphone390-5-result.png)
+
+## D. 本轮未做（保持范围）
+
+- 加倍阶段（涉及引擎与 server 协议，按要求不做）。
+- 联机复盘：服务端不下发历史，`moves` 传空数组，面板自动隐藏复盘区（人机有 `GDMatchRecord.moves`）。
+- P2-2 双轨样式收敛（旧版 1130 行 + 221 处 `!important`）：本轮只在新层覆盖并修掉冲突点（出牌区 `max-width/transform`、大小王角标竖排），整体收敛仍需分 3 个小 PR + 视觉回归。
+- P2-5 特效可中断/低端降级、P2-6 无障碍（`aria-live`、`user-scalable`）、P2-7 拆分 1647 行模块。
