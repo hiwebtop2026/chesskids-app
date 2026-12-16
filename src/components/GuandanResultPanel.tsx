@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { rankName } from '../engine/guandan/core';
+import { GD_TYPE_LABEL } from './GuandanCardFace';
 
 /**
  * 掼蛋结算面板（独立组件，人机 / 联机共用）
@@ -59,7 +60,9 @@ export function GuandanResultPanel({
         <span>当前级别</span>
         <b>过 {rankName(level)}</b>
         {delta > 0 && <span className="gd-up-badge">升 {delta} 级</span>}
-        {delta < 0 && <span className="gd-down-badge">回落 {Math.abs(delta)} 级</span>}
+        {delta < 0 && (levelBefore >= 14
+          ? <span className="gd-down-badge">打 A 未过 · 回到 {rankName(level)}</span>
+          : <span className="gd-down-badge">回落 {Math.abs(delta)} 级</span>)}
         {delta === 0 && win && <span className="gd-up-badge">保级</span>}
       </div>
 
@@ -94,7 +97,7 @@ export function GuandanResultPanel({
                 <em>{seatNames[m.player]}</em>
                 {m.action === 'pass'
                   ? ' 不出'
-                  : ` ${m.type ?? ''}${m.cards && m.cards.length ? `[${m.cards.join(' ')}]` : ''} → 剩 ${m.countAfter} 张`}
+                  : ` ${m.type ? (GD_TYPE_LABEL[m.type as keyof typeof GD_TYPE_LABEL] ?? m.type) : ''}${m.cards && m.cards.length ? `[${m.cards.join(' ')}]` : ''} → 剩 ${m.countAfter} 张`}
               </span>
             ))}
           </div>
