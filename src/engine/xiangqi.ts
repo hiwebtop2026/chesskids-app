@@ -531,13 +531,12 @@ export function getXiangqiMoveNotation(
     ? { K: '帅', A: '仕', B: '相', N: '马', R: '车', C: '炮', P: '兵' }
     : { K: '将', A: '士', B: '象', N: '马', R: '车', C: '炮', P: '卒' };
   const name = pieceMap[piece.toUpperCase()] || piece;
-  // 黑方路名从黑方视角编号：黑在顶部，红视角 col0 = 黑方9路，col8 = 黑方1路
-  const redCol = from[1];
-  const blackCol = COLS - 1 - from[1];
-  const redToCol = to[1];
-  const blackToCol = COLS - 1 - to[1];
-  const fromCol = colNames[isRed ? redCol : blackCol];
-  const toCol = colNames[isRed ? redToCol : blackToCol];
+  // 路名一律按「双方各自的右手边」编号，两侧都直接以列下标查表：
+  //   红方在下（面朝北），右手边是红视角 col 8 → col 8 = 一路、col 0 = 九路（colsRed 按此倒序排列）
+  //   黑方在上（面朝南），右手边是红视角 col 0 → col 0 = １路、col 8 = ９路（colsBlack 按此正序排列）
+  // 因此「红炮二平五」(col 7→col 4) 与「黑炮８平５」(col 7→col 4) 是同一侧的同名列，符合顺手炮定义。
+  const fromCol = colNames[from[1]];
+  const toCol = colNames[to[1]];
   const rowDiff = to[0] - from[0];
   const forward = isRed ? rowDiff < 0 : rowDiff > 0;
   let action = '平';
