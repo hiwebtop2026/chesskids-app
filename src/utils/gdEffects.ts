@@ -243,3 +243,21 @@ export function playGdBombEffect(container: HTMLElement, playType: string, cards
     }
   }
 }
+
+/**
+ * 结算胜利特效：金色烟花 + 中央冲击波（比炸弹柔和，1.8s 收尾）
+ * 用于结算面板弹出时的一次性庆祝，不改动对局状态
+ */
+export function playGdWinEffect(container: HTMLElement): void {
+  let made: { cv: HTMLCanvasElement; ctx: CanvasRenderingContext2D; w: number; h: number };
+  try {
+    made = makeCanvas(container);
+  } catch {
+    return;
+  }
+  const { cv, ctx, w, h } = made;
+  const parts: GP[] = [];
+  fireworks(parts, w, h, 4);
+  burst(parts, w / 2, h * 0.42, 70, GOLD, [3, 10], [2, 5]);
+  runLoop(ctx, parts, w, h, cv, 1800);
+}
