@@ -4,17 +4,28 @@
   "version": "1.0.0",
   "type": "module",
   "description": "ChessKids 国际象棋少儿学堂 - 面向6-12岁少儿的国际象棋教学APP",
+  "author": "ChessKids Team",
+  "main": "desktop/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
-    "server": "node server/index.js"
+    "server": "node server/index.js",
+    "desktop:dev": "node desktop/dev.mjs",
+    "desktop:build": "node desktop/build.mjs",
+    "desktop:start": "electron desktop/main.cjs",
+    "desktop:smoke": "electron desktop/main.cjs --smoke-test",
+    "desktop:package": "npm run desktop:build && electron-builder --config desktop/electron-builder.yml --publish never",
+    "desktop:package:win": "npm run desktop:build && electron-builder --config desktop/electron-builder.yml --win --publish never",
+    "desktop:package:mac": "npm run desktop:build && electron-builder --config desktop/electron-builder.yml --mac --publish never",
+    "desktop:package:linux": "npm run desktop:build && electron-builder --config desktop/electron-builder.yml --linux --publish never"
   },
   "dependencies": {
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.26.0",
+    "three": "^0.160.0",
     "ws": "^8.21.3",
     "zustand": "^4.5.4"
   },
@@ -22,6 +33,8 @@
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.5.3",
     "vite": "^5.4.0"
   }

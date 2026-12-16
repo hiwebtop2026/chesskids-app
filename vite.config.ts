@@ -18,9 +18,22 @@ const cdnPlugin = () => ({
   },
 });
 
+// 桌面壳（Electron）目标：three 走本地 npm 依赖并打进产物，保证离线可运行；
+// 同时移除 index.html 中的 CDN 预连接与 importmap，避免桌面端访问外网。
+// Web 构建仍保持原有 CDN 策略不变。
+const isDesktopTarget = process.env.CHESSKIDS_TARGET === 'desktop';
+
+const desktopOfflineHtmlPlugin = () => ({
+  name: 'desktop-offline-html',
+  transformIndexHtml(html: string) {
+    // 整段移除 Web 专用的 CDN 预连接与 importmap（含说明注释）
+    return html.replace(/[ \t]*<!-- CHESSKIDS_DESKTOP_STRIP_START[\s\S]*?CHESSKIDS_DESKTOP_STRIP_END -->\s*\n/g, '');
+  },
+});
+
 export default defineConfig({
   base: './',
-  plugins: [react(), cdnPlugin()],
+  plugins: isDesktopTarget ? [react(), desktopOfflineHtmlPlugin()] : [react(), cdnPlugin()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
@@ -38,11 +51,12 @@ export default defineConfig({
     open: false,
   },
   optimizeDeps: {
-    exclude: ['three'],
+    exclude: isDesktopTarget ? [] : ['three'],
   },
   build: {
+    outDir: isDesktopTarget ? 'dist-desktop' : 'dist',
     rollupOptions: {
-      external: ['three'],
+      external: isDesktopTarget ? [] : ['three'],
     },
   },
 });
