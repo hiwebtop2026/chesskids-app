@@ -22,6 +22,7 @@ import {
   moveToNotation,
 } from '../engine';
 import { loadPeerJS, reloadPeerJS } from '../utils/peerjsLoader';
+import { getWsUrl, isP2PFallbackEnabled, toWireRoomCode, withRoomPrefix } from '../utils/netConfig';
 
 // 使用统一的多 CDN 回退加载器（src/utils/peerjsLoader.ts）
 // 支持 jsdelivr / unpkg / cdnjs / npmmirror / esm.sh 多源自动降级
@@ -98,6 +99,19 @@ let connectTimeout: ReturnType<typeof setTimeout> | null = null;
 /** 标记是否正在重试（防止 destroy 触发 handleDisconnect 清空重试状态） */
 let isRetrying = false;
 
+/** 服务端中继连接（方案 A：默认通道） */
+let wsRelay: WebSocket | null = null;
+/** 当前是否走服务端中继 */
+let useRelay = false;
+/** 中继模式房间号（服务器生成，无 C- 前缀） */
+let relayRoomCode: string | null = null;
+/** 中继建房/加入的等待超时 */
+let relayWaitTimer: ReturnType<typeof setTimeout> | null = null;
+/** 中继失败时的 P2P 兜底回调（仅服务端不可达/房间不存在时触发） */
+let p2pFallback: (() => void) | null = null;
+/** 房主等待对手的 30s 提示计时器 */
+let hostWaitTimer: ReturnType<typeof setTimeout> | null = null;
+
 // ===== 辅助函数 =====
 
 /** 判断棋子是否属于指定颜色 */
@@ -164,6 +178,13 @@ export const useMultiplayerStore = create<MultiplayerState>((set, get) => {
 
   /** 发送消息给对手 */
   function sendMessage(data: Record<string, unknown>): boolean {
+    // 中继模式：走服务端转发（方案 A 默认通道）
+    if (useRelay) {
+      const ok = relaySend(data);
+      if (!ok) set({ notification: '连接不稳定，消息发送失败，请检查网络' });
+      return ok;
+    }
+
     // 双重校验：conn.open + DataChannel.readyState === 'open'
     // 移动网络下通道可能已进入 closing/closed 但 conn.open 仍为 true
     if (!conn || !conn.open) {
@@ -462,6 +483,8 @@ export const useMultiplayerStore = create<MultiplayerState>((set, get) => {
       connectTimeout = null;
     }
     isRetrying = false;
+    p2pFallback = null;
+    closeRelay();
     set({
       connectionStatus: 'disconnected',
       inGame: false,
@@ -474,6 +497,253 @@ export const useMultiplayerStore = create<MultiplayerState>((set, get) => {
     });
     conn = null;
     peer = null;
+  }
+
+  // ================================================================
+  // 服务端中继通道（方案 A：默认通道，经同源 wss / 443 反代）
+  // ================================================================
+
+  function clearRelayWait() {
+    if (relayWaitTimer) {
+      clearTimeout(relayWaitTimer);
+      relayWaitTimer = null;
+    }
+  }
+
+  /** 主动关闭中继连接（不触发断线提示） */
+  function closeRelay() {
+    clearRelayWait();
+    const ws = wsRelay;
+    wsRelay = null;
+    useRelay = false;
+    relayRoomCode = null;
+    if (ws) {
+      try {
+        ws.onclose = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.close();
+      } catch { /* 忽略 */ }
+    }
+  }
+
+  /** 建立中继连接 */
+  function connectRelay(timeoutMs = 6000): Promise<WebSocket> {
+    return new Promise((resolve, reject) => {
+      if (wsRelay && wsRelay.readyState === WebSocket.OPEN) {
+        resolve(wsRelay);
+        return;
+      }
+      try {
+        if (wsRelay) {
+          wsRelay.onclose = null;
+          wsRelay.onmessage = null;
+          wsRelay.onerror = null;
+          wsRelay.close();
+        }
+      } catch { /* 忽略 */ }
+
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(getWsUrl());
+      } catch (err) {
+        reject(err);
+        return;
+      }
+      wsRelay = ws;
+      const timer = setTimeout(() => {
+        try { ws.close(); } catch { /* 忽略 */ }
+        reject(new Error('relay-timeout'));
+      }, timeoutMs);
+
+      ws.onopen = () => {
+        clearTimeout(timer);
+        useRelay = true;
+        setupRelay(ws);
+        resolve(ws);
+      };
+      ws.onerror = () => {
+        clearTimeout(timer);
+        useRelay = false;
+        wsRelay = null;
+        reject(new Error('relay-unreachable'));
+      };
+    });
+  }
+
+  /** 中继模式下发送（前端内部消息 → 服务端协议，见 server/index.js） */
+  function relaySend(data: Record<string, unknown>): boolean {
+    if (!wsRelay || wsRelay.readyState !== WebSocket.OPEN) return false;
+    let out: Record<string, unknown> | null = null;
+    switch (data.type) {
+      case 'MOVE': out = { type: 'MAKE_MOVE', from: data.from, to: data.to }; break;
+      case 'CHAT': out = { type: 'CHAT', message: data.message }; break;
+      case 'VOICE': out = { type: 'VOICE', audioData: data.audioData, duration: data.duration }; break;
+      case 'GAME_RESET': out = { type: 'RESET_GAME' }; break;
+      case 'LEAVE': out = { type: 'LEAVE_ROOM' }; break;
+      // 中继模式由服务端自动通知对手加入，无需 HELLO
+      case 'HELLO': out = null; break;
+      default: out = null;
+    }
+    if (!out) return true;
+    try {
+      wsRelay.send(JSON.stringify(out));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 注册中继消息处理（服务端协议 → store 内部语义） */
+  function setupRelay(ws: WebSocket) {
+    ws.onmessage = (ev: MessageEvent) => {
+      let msg: any;
+      try { msg = JSON.parse(String(ev.data)); } catch { return; }
+      if (!msg || typeof msg.type !== 'string') return;
+
+      switch (msg.type) {
+        case 'ROOM_CREATED': {
+          clearRelayWait();
+          relayRoomCode = String(msg.roomCode || '');
+          const code = withRoomPrefix(relayRoomCode, 'C');
+          set({
+            color: 'w',
+            roomCode: code,
+            peerId: null,
+            inGame: true,
+            connectionStatus: 'connected',
+            ...getInitialBoardState(),
+            chatMessages: [],
+            notification: `房间已创建，房间号：${relayRoomCode}，等待对手加入...`,
+          });
+          addChatMessage('system', `房间已创建：${relayRoomCode}`);
+          startHostWaitNotice(code);
+          break;
+        }
+        case 'JOIN_SUCCESS': {
+          clearRelayWait();
+          relayRoomCode = String(msg.roomCode || '');
+          const color: PieceColor = msg.color === 'w' ? 'w' : 'b';
+          set({
+            color,
+            roomCode: withRoomPrefix(relayRoomCode, 'C'),
+            peerId: null,
+            inGame: true,
+            connectionStatus: 'connected',
+            ...getInitialBoardState(),
+            chatMessages: [],
+            notification: `已加入房间 ${relayRoomCode}`,
+          });
+          addChatMessage('system', `已加入房间 ${relayRoomCode}`);
+          break;
+        }
+        case 'OPPONENT_JOINED': {
+          clearRelayWait();
+          const op = msg.opponent || {};
+          const myColor = get().color;
+          const opponentColor: PieceColor =
+            op.color === 'w' || op.color === 'b'
+              ? op.color
+              : (myColor === 'w' ? 'b' : 'w');
+          set({
+            opponent: { name: op.name || '对手', color: opponentColor },
+            inGame: true,
+            connectionStatus: 'connected',
+            ...getInitialBoardState(),
+            notification: '对手已连接，对局开始！',
+          });
+          addChatMessage('system', '对手已连接，对局开始！');
+          break;
+        }
+        case 'MOVE': {
+          handleMessage({ type: 'MOVE', from: msg.from, to: msg.to, by: msg.by });
+          break;
+        }
+        case 'GAME_RESET': {
+          handleMessage({ type: 'GAME_RESET' });
+          break;
+        }
+        case 'CHAT': {
+          handleMessage({ type: 'CHAT', message: msg.message, from: msg.from });
+          break;
+        }
+        case 'VOICE': {
+          handleMessage({ type: 'VOICE', audioData: msg.audioData, duration: msg.duration });
+          break;
+        }
+        case 'OPPONENT_LEFT': {
+          handleOpponentLeft('left');
+          break;
+        }
+        case 'JOIN_ERROR': {
+          handleRelayError(msg);
+          break;
+        }
+        case 'ERROR': {
+          clearRelayWait();
+          set({ notification: msg.message || '服务器错误', connectionStatus: 'disconnected' });
+          break;
+        }
+        case 'PONG':
+        default:
+          break;
+      }
+    };
+
+    ws.onclose = () => {
+      const wasRelay = useRelay;
+      wsRelay = null;
+      useRelay = false;
+      clearRelayWait();
+      if (wasRelay && get().inGame) {
+        set({
+          connectionStatus: 'disconnected',
+          notification: '与服务器的连接已断开，请重新进入房间',
+        });
+        addChatMessage('system', '与服务器的连接已断开');
+      }
+    };
+  }
+
+  /** 中继建房/加入失败分类处理：仅"房间不存在"降级 P2P，其余明确告知 */
+  function handleRelayError(msg: any) {
+    clearRelayWait();
+    const code = String(msg?.code || '');
+    const message = String(msg?.message || '服务器错误');
+
+    if (code === 'ROOM_NOT_FOUND') {
+      // 可能是旧版 PeerJS 房间（服务端无记录）→ 兜底直连
+      closeRelay();
+      set({ notification: '服务器上未找到该房间，正在尝试直连…' });
+      p2pFallback?.();
+      return;
+    }
+    if (code === 'GAME_MISMATCH') {
+      set({ notification: '该房间不属于国际象棋，请确认房间号', connectionStatus: 'disconnected' });
+      closeRelay();
+      p2pFallback = null;
+      return;
+    }
+    if (code === 'ROOM_FULL') {
+      set({ notification: '房间已满', connectionStatus: 'disconnected' });
+      closeRelay();
+      p2pFallback = null;
+      return;
+    }
+    set({ notification: message, connectionStatus: 'disconnected' });
+    closeRelay();
+    p2pFallback = null;
+  }
+
+  /** 房主等待对手的 30s 提示（中继/P2P 共用） */
+  function startHostWaitNotice(displayCode: string) {
+    if (hostWaitTimer) clearTimeout(hostWaitTimer);
+    hostWaitTimer = setTimeout(() => {
+      hostWaitTimer = null;
+      if (!get().opponent && get().roomCode === displayCode) {
+        set({ notification: '等待时间较长，如对方连不上可尝试：1) 切换手机热点 2) 让对方点加入房间重试 3) 双方都关闭VPN' });
+      }
+    }, 30000);
   }
 
   return {
@@ -489,29 +759,47 @@ export const useMultiplayerStore = create<MultiplayerState>((set, get) => {
 
     // ===== 房间管理 =====
 
-    /** 创建房间（房主） */
+    /** 创建房间（房主）—— 方案 A：服务端中继优先，P2P 仅兜底 */
     createRoom: () => {
-      const roomCode = generateRoomCode();
-      let hostWaitTimer: ReturnType<typeof setTimeout> | null = null;
+      const roomCode = generateRoomCode(); // 仅 P2P 兜底使用（中继房间号由服务端生成）
 
-      initPeer(roomCode, roomCode, true)
-        .then(() => {
-          set({
-            color: 'w',
-            inGame: true,
-            ...getInitialBoardState(),
-            chatMessages: [],
-            notification: `房间已创建，房间号：${roomCode.replace('C-', '')}，等待对手加入...`,
-          });
-          // 等待 30 秒如果还没人加入，提示可能在校园网内
-          if (hostWaitTimer) clearTimeout(hostWaitTimer);
-          hostWaitTimer = setTimeout(() => {
-            if (!get().opponent && get().roomCode === roomCode) {
-              set({ notification: '等待时间较长，如对方连不上可尝试：1) 切换手机热点 2) 让对方点加入房间重试 3) 双方都关闭VPN' });
-            }
-          }, 30000);
+      const createWithP2P = () => {
+        if (!isP2PFallbackEnabled()) {
+          set({ notification: '无法连接对局服务器，请检查网络后重试', connectionStatus: 'disconnected' });
+          return;
+        }
+        initPeer(roomCode, roomCode, true)
+          .then(() => {
+            set({
+              color: 'w',
+              inGame: true,
+              ...getInitialBoardState(),
+              chatMessages: [],
+              notification: `房间已创建，房间号：${roomCode.replace('C-', '')}，等待对手加入...`,
+            });
+            startHostWaitNotice(roomCode);
+          })
+          .catch(() => {});
+      };
+
+      p2pFallback = createWithP2P;
+
+      set({ connectionStatus: 'connecting', notification: '正在连接对局服务器…' });
+      connectRelay()
+        .then((ws) => {
+          ws.send(JSON.stringify({ type: 'CREATE_ROOM', name: '房主', game: 'chess' }));
+          clearRelayWait();
+          relayWaitTimer = setTimeout(() => {
+            relayWaitTimer = null;
+            closeRelay();
+            set({ notification: '服务器无响应，正在尝试直连…' });
+            p2pFallback?.();
+          }, 8000);
         })
-        .catch(() => {});
+        .catch(() => {
+          set({ notification: '对局服务器不可达，正在尝试直连…' });
+          p2pFallback?.();
+        });
     },
 
     /** 加入房间 */
@@ -619,7 +907,40 @@ export const useMultiplayerStore = create<MultiplayerState>((set, get) => {
           .catch(() => {});
       }
 
-      attemptConnection(false);
+      // 方案 A：先服务端中继；服务端不可达/房间不存在时才兜底 P2P
+      let p2pStarted = false;
+      const startP2P = () => {
+        if (p2pStarted) return;
+        p2pStarted = true;
+        if (!isP2PFallbackEnabled()) {
+          set({ notification: '无法连接对局服务器，请稍后重试', connectionStatus: 'disconnected' });
+          return;
+        }
+        attemptConnection(false);
+      };
+
+      p2pFallback = startP2P;
+      set({ connectionStatus: 'connecting', roomCode: code, notification: '正在连接对局服务器…' });
+      connectRelay()
+        .then((ws) => {
+          ws.send(JSON.stringify({
+            type: 'JOIN_ROOM',
+            roomCode: toWireRoomCode(code),
+            name: '玩家',
+            game: 'chess',
+          }));
+          clearRelayWait();
+          relayWaitTimer = setTimeout(() => {
+            relayWaitTimer = null;
+            closeRelay();
+            set({ notification: '服务器无响应，正在尝试直连…' });
+            startP2P();
+          }, 8000);
+        })
+        .catch(() => {
+          set({ notification: '对局服务器不可达，正在尝试直连…' });
+          startP2P();
+        });
     },
 
     /** 离开房间 */
@@ -629,6 +950,11 @@ export const useMultiplayerStore = create<MultiplayerState>((set, get) => {
         connectTimeout = null;
       }
       isRetrying = false;
+      p2pFallback = null;
+      if (useRelay) {
+        try { relaySend({ type: 'LEAVE' }); } catch {}
+        closeRelay();
+      }
       if (conn) {
         try { conn.close(); } catch {}
         conn = null;

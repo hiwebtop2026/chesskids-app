@@ -24,6 +24,7 @@ import {
   isXiangqiRed,
 } from '../engine/xiangqi';
 import { loadPeerJS, reloadPeerJS } from '../utils/peerjsLoader';
+import { getWsUrl, isP2PFallbackEnabled, toWireRoomCode } from '../utils/netConfig';
 
 // 使用统一的多 CDN 回退加载器（src/utils/peerjsLoader.ts）
 // 支持 jsdelivr / unpkg / cdnjs / npmmirror / esm.sh 多源自动降级
@@ -93,12 +94,16 @@ let peer: any = null;
 /** 与对手的连接 */
 let conn: any = null;
 
-/** 本地服务器中继（P2P 信令不可达时自动降级，同机/局域网必通） */
+/** 本地服务器中继（方案 A：默认通道；P2P 仅兜底） */
 let wsRelay: WebSocket | null = null;
 /** 当前是否走中继模式 */
 let useRelay = false;
 /** 中继模式房间号（服务器生成，无 X- 前缀） */
 let relayRoomCode: string | null = null;
+/** 中继建房/加入的等待超时 */
+let relayWaitTimer: ReturnType<typeof setTimeout> | null = null;
+/** 中继失败时的 P2P 兜底回调（仅服务端不可达/房间不存在时触发） */
+let p2pFallback: (() => void) | null = null;
 
 /** 房主等待对手的 30s 提示计时器（模块级，避免多次创建房间时闭包泄漏累积） */
 let hostWaitTimer: ReturnType<typeof setTimeout> | null = null;
@@ -198,11 +203,33 @@ export const useXiangqiMultiplayerStore = create<XiangqiMultiplayerState>((set, 
   // 本地服务器中继（PeerJS 国际信令不可达时自动降级）
   // ================================================================
 
-  /** 本地中继服务器地址：跟随页面协议与主机名，端口 3001 */
+  /** 中继服务器地址：统一由 netConfig 解析（env → 同源 /ws → 本地开发回退） */
   function relayUrl(): string {
-    const proto = typeof location !== 'undefined' && location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = typeof location !== 'undefined' ? location.hostname : '127.0.0.1';
-    return `${proto}//${host}:3001`;
+    return getWsUrl();
+  }
+
+  function clearRelayWait() {
+    if (relayWaitTimer) {
+      clearTimeout(relayWaitTimer);
+      relayWaitTimer = null;
+    }
+  }
+
+  /** 主动关闭中继连接（不触发断线提示） */
+  function closeRelay() {
+    clearRelayWait();
+    const ws = wsRelay;
+    wsRelay = null;
+    useRelay = false;
+    relayRoomCode = null;
+    if (ws) {
+      try {
+        ws.onclose = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.close();
+      } catch { /* 忽略 */ }
+    }
   }
 
   /** 连接本地 WS 中继服务器（Promise 化，6s 超时） */
@@ -253,6 +280,7 @@ export const useXiangqiMultiplayerStore = create<XiangqiMultiplayerState>((set, 
 
       switch (msg.type) {
         case 'ROOM_CREATED': {
+          clearRelayWait();
           relayRoomCode = String(msg.roomCode || '');
           set({
             color: 'r',
@@ -266,6 +294,7 @@ export const useXiangqiMultiplayerStore = create<XiangqiMultiplayerState>((set, 
           break;
         }
         case 'JOIN_SUCCESS': {
+          clearRelayWait();
           relayRoomCode = String(msg.roomCode || '');
           set({
             color: 'b',
@@ -280,12 +309,22 @@ export const useXiangqiMultiplayerStore = create<XiangqiMultiplayerState>((set, 
           break;
         }
         case 'JOIN_ERROR': {
-          // 加入失败：清理挂起的中继连接，避免 socket 泄漏
-          set({ notification: msg.message || '服务器错误', connectionStatus: 'disconnected' });
-          if (wsRelay) {
-            try { wsRelay.onmessage = null; wsRelay.close(); } catch { /* 忽略 */ }
-            wsRelay = null;
+          clearRelayWait();
+          const errCode = String(msg.code || '');
+          closeRelay();
+          if (errCode === 'GAME_MISMATCH') {
+            set({ notification: '该房间不属于中国象棋，请确认房间号', connectionStatus: 'disconnected' });
+            p2pFallback = null;
+            break;
           }
+          if (errCode === 'ROOM_NOT_FOUND') {
+            // 可能是旧版 P2P 房间（服务端无记录）→ 兜底直连
+            set({ notification: '服务器上未找到该房间，正在尝试直连…' });
+            p2pFallback?.();
+            break;
+          }
+          set({ notification: msg.message || '服务器错误', connectionStatus: 'disconnected' });
+          p2pFallback = null;
           break;
         }
         case 'ERROR': {
@@ -667,12 +706,8 @@ export const useXiangqiMultiplayerStore = create<XiangqiMultiplayerState>((set, 
       connectTimeout = null;
     }
     isRetrying = false;
-    if (wsRelay) {
-      try { wsRelay.onclose = null; wsRelay.onmessage = null; wsRelay.close(); } catch {}
-      wsRelay = null;
-    }
-    useRelay = false;
-    relayRoomCode = null;
+    p2pFallback = null;
+    closeRelay();
     set({
       connectionStatus: 'disconnected',
       inGame: false,
@@ -727,25 +762,38 @@ export const useXiangqiMultiplayerStore = create<XiangqiMultiplayerState>((set, 
             }, 30000);
           })
           .catch(() => {
-            // P2P 信令不可达 → 自动降级本地服务器中继（同机/局域网必通）
-            connectRelay()
-              .then((ws) => {
-                set({
-                  connectionStatus: 'connecting',
-                  notification: '国际 P2P 信令不可达，已自动切换本地服务器模式…',
-                });
-                ws.send(JSON.stringify({ type: 'CREATE_ROOM', name: '房主' }));
-              })
-              .catch(() => {
-                set({
-                  notification: '网络连接失败：无法连接 P2P 信令与本地服务器，请检查网络后重试',
-                  connectionStatus: 'disconnected',
-                });
-              });
+            set({
+              notification: '直连模式不可用（已尝试 P2P 信令）。请检查网络后重试',
+              connectionStatus: 'disconnected',
+            });
           });
       };
 
-      createWithMode(false);
+      // 方案 A：服务端中继为主通道，P2P 仅作兜底
+      p2pFallback = () => {
+        if (!isP2PFallbackEnabled()) {
+          set({ notification: '无法连接对局服务器，请检查网络后重试', connectionStatus: 'disconnected' });
+          return;
+        }
+        createWithMode(false);
+      };
+
+      set({ connectionStatus: 'connecting', notification: '正在连接对局服务器…' });
+      connectRelay()
+        .then((ws) => {
+          ws.send(JSON.stringify({ type: 'CREATE_ROOM', name: '房主', game: 'xiangqi' }));
+          clearRelayWait();
+          relayWaitTimer = setTimeout(() => {
+            relayWaitTimer = null;
+            closeRelay();
+            set({ notification: '服务器无响应，正在尝试直连…' });
+            p2pFallback?.();
+          }, 8000);
+        })
+        .catch(() => {
+          set({ notification: '对局服务器不可达，正在尝试直连…' });
+          p2pFallback?.();
+        });
     },
 
     /** 加入房间（执黑） */
@@ -849,26 +897,39 @@ export const useXiangqiMultiplayerStore = create<XiangqiMultiplayerState>((set, 
             });
           })
           .catch(() => {
-            // P2P 信令不可达 → 自动降级本地服务器中继
-            connectRelay()
-              .then((ws) => {
-                set({
-                  connectionStatus: 'connecting',
-                  notification: 'P2P 连接不可达，已自动切换本地服务器模式…',
-                });
-                // 服务器房间码为 6 位无前缀
-                ws.send(JSON.stringify({ type: 'JOIN_ROOM', roomCode: code.replace('X-', '') }));
-              })
-              .catch(() => {
-                set({
-                  notification: '加入失败：无法连接 P2P 信令与本地服务器，请检查网络后重试',
-                  connectionStatus: 'disconnected',
-                });
-              });
+            set({
+              notification: '直连模式不可用（已尝试 P2P 信令）。请检查网络后重试',
+              connectionStatus: 'disconnected',
+            });
           });
       }
 
-      attemptConnection(false);
+      // 方案 A：服务端中继为主通道，P2P 仅作兜底
+      p2pFallback = () => {
+        if (!isP2PFallbackEnabled()) {
+          set({ notification: '无法连接对局服务器，请稍后重试', connectionStatus: 'disconnected' });
+          return;
+        }
+        attemptConnection(false);
+      };
+
+      set({ connectionStatus: 'connecting', roomCode: code, notification: '正在连接对局服务器…' });
+      connectRelay()
+        .then((ws) => {
+          // 服务器房间码为 6 位无前缀
+          ws.send(JSON.stringify({ type: 'JOIN_ROOM', roomCode: toWireRoomCode(code), name: '玩家', game: 'xiangqi' }));
+          clearRelayWait();
+          relayWaitTimer = setTimeout(() => {
+            relayWaitTimer = null;
+            closeRelay();
+            set({ notification: '服务器无响应，正在尝试直连…' });
+            p2pFallback?.();
+          }, 8000);
+        })
+        .catch(() => {
+          set({ notification: '对局服务器不可达，正在尝试直连…' });
+          p2pFallback?.();
+        });
     },
 
     /** 离开房间 */
@@ -878,12 +939,10 @@ export const useXiangqiMultiplayerStore = create<XiangqiMultiplayerState>((set, 
         connectTimeout = null;
       }
       isRetrying = false;
+      p2pFallback = null;
       if (useRelay) {
         try { relaySend({ type: 'LEAVE' }); } catch {}
-        try { if (wsRelay) { wsRelay.onclose = null; wsRelay.onmessage = null; wsRelay.close(); } } catch {}
-        wsRelay = null;
-        useRelay = false;
-        relayRoomCode = null;
+        closeRelay();
       }
       if (conn) {
         try { conn.close(); } catch {}

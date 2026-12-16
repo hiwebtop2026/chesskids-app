@@ -1,12 +1,14 @@
 /**
  * 掼蛋服务端权威通道客户端
  *
- * - 连接现有 Node + ws 服务器（端口 3001，与页面同主机）
+ * - 连接 Node + ws 服务器（地址由 src/utils/netConfig.ts 统一解析：
+ *   生产走同源 wss / 反代 443，本地开发回退 127.0.0.1:3001）
  * - 服务端负责发牌、仲裁、AI 托管；客户端只发送动作、接收自己视角的状态
  * - 断线自动重连：携带房间令牌重新入座（对局中服务端保留座位 90 秒）
  * - 服务器不可达时抛出错误，由上层降级到 PeerJS P2P 通道
  */
 import type { GDGameState } from '../engine/guandan/room.ts';
+import { getWsUrl } from './netConfig';
 
 export interface GDServerPlayer {
   seat: number;
@@ -62,10 +64,9 @@ function writeToken(code: string, token: string): void {
   try { sessionStorage.setItem(TOKEN_PREFIX + code.toUpperCase(), token); } catch { /* 隐私模式忽略 */ }
 }
 
+/** 联机地址统一由 netConfig 解析（env → 同源 /ws → 本地开发回退） */
 function wsUrl(): string {
-  const proto = typeof location !== 'undefined' && location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const host = typeof location !== 'undefined' ? location.hostname : '127.0.0.1';
-  return `${proto}//${host}:3001`;
+  return getWsUrl();
 }
 
 export class GuandanServerClient {
