@@ -14,7 +14,7 @@
 ## 技术栈
 
 - **前端框架**: React 18 + TypeScript
-- **3D 渲染**: Three.js（通过 CDN importmap 加载）
+- **3D 渲染**: Three.js（Web 端通过 CDN importmap 加载，桌面版本地打包）
 - **构建工具**: Vite 5
 - **状态管理**: Zustand
 - **路由**: React Router v6
@@ -36,6 +36,20 @@ npm run preview
 ```
 
 开发服务器默认运行在 `http://127.0.0.1:3000`。
+
+## 桌面版（Electron）
+
+除浏览器/PWA 外，也可打包为 Windows/macOS/Linux 独立窗口，three 与静态资源本地打包，离线可玩人机/双人/学习模式：
+
+```bash
+npm run desktop:dev      # 开发：Vite dev server + Electron 窗口
+npm run desktop:build    # 构建到 dist-desktop/
+npm run desktop:start    # 运行已构建的桌面版
+npm run desktop:smoke    # 无头冒烟自检
+npm run desktop:package  # 生成当前平台安装包（release/）
+```
+
+窗口支持 F11 全屏、Esc 退出全屏、`--frameless` 无边框模式。完整说明、三平台打包方式与已知限制见 [desktop/README.md](desktop/README.md)。
 
 ## 在线对战（可选）
 

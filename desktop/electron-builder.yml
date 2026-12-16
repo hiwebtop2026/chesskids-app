@@ -1,0 +1,50 @@
+# ChessKids 桌面壳打包配置（electron-builder）
+# 用法：npm run desktop:package[:win|mac|linux]
+appId: com.chesskids.app
+productName: ChessKids
+executableName: chesskids
+copyright: Copyright © 2026 ChessKids
+
+directories:
+  output: release
+  buildResources: desktop/build
+
+# 只打包构建产物与桌面壳文件；业务代码已由 Vite 打进 dist-desktop
+files:
+  - dist-desktop/**/*
+  - desktop/main.cjs
+  - desktop/preload.cjs
+  - package.json
+  - '!node_modules/**/*'
+
+asar: true
+npmRebuild: false
+
+win:
+  target:
+    - nsis
+    - portable
+  icon: public/icons/icon-512.png
+  artifactName: ${productName}-${version}-win-${arch}.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: 棋牌乐
+
+mac:
+  target:
+    - dmg
+    - zip
+  category: public.app-category.education
+  icon: public/icons/icon-512.png
+
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Education
+  icon: public/icons/icon-512.png
+  maintainer: ChessKids Team

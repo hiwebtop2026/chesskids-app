@@ -4,6 +4,11 @@ node_modules/
 
 # Build output
 dist/
+dist-desktop/
+release/
+
+# Desktop smoke-test artifacts
+desktop/.smoke/
 
 # IDE
 .vscode/
