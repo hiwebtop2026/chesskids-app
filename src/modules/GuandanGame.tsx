@@ -1338,7 +1338,9 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     if (!game || game.phase !== 'over') { winFxRef.current = false; return; }
     if (winFxRef.current) return;
     winFxRef.current = true;
-    const myWin = game.finished.length > 0 && (game.finished[0] === 0 || game.finished[0] === 2);
+    const myWin = game.winnerTeam != null
+      ? game.winnerTeam === 0
+      : game.finished.length > 0 && (game.finished[0] === 0 || game.finished[0] === 2);
     if (myWin) playGdSfx('win'); else playGdSfx('lose');
     if (myWin && tableRef.current) {
       try { playGdWinEffect(tableRef.current); } catch { /* 特效失败不影响结算 */ }
@@ -1434,7 +1436,10 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     }
     return order;
   })();
-  const myTeamWin = finalOrder.length > 0 && (finalOrder[0] === 0 || finalOrder[0] === 2);
+  // 胜方：头游所在队即胜；打 A 双上时引擎会给出 winnerTeam，优先采用（普通局该字段为 null）
+  const myTeamWin = game.winnerTeam != null
+    ? game.winnerTeam === 0
+    : finalOrder.length > 0 && (finalOrder[0] === 0 || finalOrder[0] === 2);
 
   // 对家明牌（头游后统一渲染，人机 / 联机共用同一套小牌面）
   const renderPartnerCards = (seat: number) => {
