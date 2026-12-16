@@ -438,7 +438,7 @@ function search(
   deadline: number,
   hash: number,
 ): number {
-  if (performance.now() > deadline) return evaluateGomoku(b, rootColor);
+  if (performance.now() > deadline) return evaluateGomoku(b, color);
 
   // 置换表查询（深度不足/界限不符时忽略）
   const entry = tt.get(hash);
@@ -449,7 +449,7 @@ function search(
   }
 
   const cands = gomokuCandidates(b);
-  if (depth === 0 || cands.length === 0) return evaluateGomoku(b, rootColor);
+  if (depth === 0 || cands.length === 0) return evaluateGomoku(b, color);
 
   // 快速胜负检测：一步即胜（v9：改用 makesFive，含跳型补缝成五——对局记录实证修复）
   if (depth >= 1) {

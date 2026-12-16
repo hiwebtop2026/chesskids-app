@@ -461,7 +461,7 @@ const BOOK_BRANCHES: Array<{ color: XiangqiColor; check: (b: XiangqiBoard) => bo
   // 黑飞象（象７进５）后红方标准续着：跳马 → 出车 → 过河车压马
   { color: 'r', check: (b) => !!(b[2] && b[2][4] === 'b' && b[9] && b[9][7] === 'N'), from: [9, 7], to: [7, 6], note: '跳正马' },
   { color: 'r', check: (b) => !!(b[7] && b[7][6] === 'N' && b[9] && b[9][8] === 'R'), from: [9, 8], to: [9, 7], note: '出直车（车一平二）' },
-  { color: 'r', check: (b) => !!(b[9] && b[9][7] === 'R' && b[3] && b[3][7] === undefined), from: [9, 7], to: [3, 7], note: '过河车压马（车二进六）' },
+  { color: 'r', check: (b) => !!(b[9] && b[9][7] === 'R' && b[3] && b[3][7] === ''), from: [9, 7], to: [3, 7], note: '过河车压马（车二进六）' },
   // 黑起士（士4进5）后红方续着
   { color: 'r', check: (b) => !!(b[1] && b[1][4] === 'a' && b[9] && b[9][8] === 'R'), from: [9, 8], to: [9, 7], note: '出直车' },
 ];
@@ -472,17 +472,17 @@ const RED_BOOK_ORDER: Array<{ piece: string; from: XiangqiSquare; to: XiangqiSqu
   { piece: 'R', from: [9, 8], to: [9, 7], note: '出直车' },  // 车一平二
   { piece: 'N', from: [9, 7], to: [7, 6], note: '跳正马' },  // 马二进三
   { piece: 'B', from: [9, 6], to: [7, 4], note: '补相' },    // 相三进五
-  { piece: 'P', from: [6, 6], to: [5, 6], note: '活兵' },    // 兵七进一
-  { piece: 'P', from: [6, 2], to: [5, 2], note: '活兵' },    // 兵三进一
+  { piece: 'P', from: [6, 6], to: [5, 6], note: '活兵' },    // 兵三进一
+  { piece: 'P', from: [6, 2], to: [5, 2], note: '活兵' },    // 兵七进一
 ];
 
 /** 黑方开局阶段（前 12 步内）的规范续着优先级（AI 执黑时兜底，对称于红方） */
 const BLACK_BOOK_ORDER: Array<{ piece: string; from: XiangqiSquare; to: XiangqiSquare; note: string }> = [
-  { piece: 'r', from: [0, 8], to: [0, 7], note: '出直车' },  // 车1平2
-  { piece: 'n', from: [0, 7], to: [2, 6], note: '跳正马' },  // 马2进3
-  { piece: 'b', from: [0, 6], to: [2, 4], note: '补象' },    // 象3进5
-  { piece: 'p', from: [3, 2], to: [4, 2], note: '活卒' },    // 卒7进1
-  { piece: 'p', from: [3, 6], to: [4, 6], note: '活卒' },    // 卒3进1
+  { piece: 'r', from: [0, 8], to: [0, 7], note: '出直车' },  // 车９平８
+  { piece: 'n', from: [0, 7], to: [2, 6], note: '跳正马' },  // 马８进７
+  { piece: 'b', from: [0, 6], to: [2, 4], note: '补象' },    // 象７进５
+  { piece: 'p', from: [3, 2], to: [4, 2], note: '活卒' },    // 卒３进１
+  { piece: 'p', from: [3, 6], to: [4, 6], note: '活卒' },    // 卒７进１
 ];
 
 /**
@@ -534,7 +534,8 @@ export function getOpeningMove(
     if (!br.check(board)) continue;
     const [fr, fc] = br.from;
     const [tr, tc] = br.to;
-    if (board[fr] && board[fr][fc] && board[tr] && board[tr][tc] === undefined) {
+    // 目标格必须为空（棋盘空格用 '' 表示，用 === undefined 判断会恒为假 → 整段分支失效）
+    if (board[fr] && board[fr][fc] && board[tr] && board[tr][tc] === '') {
       return [br.from, br.to];
     }
   }
@@ -547,7 +548,7 @@ export function getOpeningMove(
     const [fr, fc] = o.from;
     const [tr, tc] = o.to;
     if (!board[fr] || board[fr][fc] !== o.piece) continue;  // 源格棋子类型不匹配 → 下一个
-    if (!board[tr] || board[tr][tc] !== undefined) continue; // 目标格被占 → 下一个（如马未跳时车一平二目标被马占）
+    if (!board[tr] || board[tr][tc] !== '') continue;       // 目标格被占 → 下一个（空格是 '' 而非 undefined）
     return [o.from, o.to];
   }
   return null;

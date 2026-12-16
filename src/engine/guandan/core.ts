@@ -658,7 +658,7 @@ function findBombBeat(hand: GCard[], prev: PlayInfo, level: number): GCard[] | n
   const cands: Cand[] = [];
   for (const g of groups.values()) {
     if (g.some((c) => c.k !== undefined)) continue;
-    if (g.length >= 4) cands.push({ cards: g.slice(0, 4), kind: 0, n: g.length, key: cardVal(g[0], level) });
+    if (g.length >= 4) cands.push({ cards: [...g], kind: 0, n: g.length, key: cardVal(g[0], level) });
   }
   const sf = findStraightFlush(hand);
   if (sf) cands.push({ cards: sf, kind: 1, n: 5, key: Math.max(...sf.filter((c) => c.k === undefined).map((c) => c.r)) });
@@ -712,7 +712,7 @@ export function bombCandidates(hand: GCard[], level: number): { cards: GCard[]; 
   const out: { cards: GCard[]; kind: number; n: number; key: number }[] = [];
   for (const g of groups.values()) {
     if (g.some((c) => c.k !== undefined)) continue;
-    if (g.length >= 4) out.push({ cards: g.slice(0, 4), kind: 0, n: g.length, key: cardVal(g[0], level) });
+    if (g.length >= 4) out.push({ cards: [...g], kind: 0, n: g.length, key: cardVal(g[0], level) });
   }
   for (const s of ['S', 'H', 'C', 'D']) {
     const sc = hand.filter((c) => c.s === s && c.k === undefined);
