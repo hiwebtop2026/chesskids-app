@@ -14,6 +14,7 @@ blob-report/
 .playwright/
 coverage/
 vitest.config.ts.timestamp-*.mjs
+vite.config.ts.timestamp-*.mjs
 
 # Desktop smoke-test artifacts
 desktop/.smoke/
