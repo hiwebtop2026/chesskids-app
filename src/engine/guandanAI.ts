@@ -12,10 +12,30 @@
  */
 
 import {
-  type GCard, type PlayInfo, type PlayType,
+  type GCard, type PlayInfo,
   cardVal, isWild, levelRank, groupByR, groupHand,
   analyzePlay, canBeat, bombCandidates, allBeats,
 } from './guandan/core.ts';
+
+// ================================================================
+// 炸弹候选比牌口径
+// ================================================================
+/**
+ * 用「候选真实牌张」的牌型去比牌，而不是用 bombCandidates 的元数据拼装 PlayInfo。
+ *
+ * 根因（Playtest 实采 17 例「压不过上家」）：core.bombCandidates 返回的
+ *   { cards: g.slice(0, 4), n: g.length, key, kind }
+ * 中 n 是「同点数整组张数」（供提示循环按整组展示），但 cards 只取前 4 张。
+ * 旧实现在 decideBomb / aiFollow 里合成 { type:'BOMB', size: b.n, key: b.key }，
+ * 于是 5/6 张同点数组会「以 5/6 炸的名义」通过 canBeat，最终却只返回 4 张牌，
+ * 被 analyzePlay 识别为 4 炸、canBeat 为假（如 4 张 8「压」4 张 K）。
+ * 同花顺(kind=1)/王炸(kind=2) 候选同理被错误标成 BOMB。
+ * 统一改用 analyzePlay(cards) —— 与 C7 合法性复验、gdApplyTurn 消费侧完全同口径。
+ */
+function bombBeatInfo(cards: GCard[], level: number, prev: PlayInfo): PlayInfo | null {
+  const info = analyzePlay(cards, level);
+  return info && canBeat(prev, info) ? info : null;
+}
 
 // ================================================================
 // 智能跟牌工具：避免浪费关键牌 / 拆散牌型
@@ -287,10 +307,14 @@ function aiLead(
       return combos[0].cards; // 出最大组合，一次脱手概率高
     }
     // 4. 有对子优先出最小对子（保留散牌更灵活）
+    // 王不成对：groupByR 把两张大王/小王分别归入 r=20/19 的组（length=2），
+    // 但 analyzePlay 的 PAIR 分支要求 every(c => c.k === undefined)，直接 slice(0,2)
+    // 会产出「双大王 / 双小王」这一不成牌型的非法首攻（Playtest 实采 85 例）。
+    // 与下文 support / 普通型的对子构造保持一致：排除王，允许变牌（变牌对合法）。
     const sorted = [...hand].sort((a, b) => cardVal(a, level) - cardVal(b, level));
     const pairsNow: GCard[][] = [];
     for (const g of byRank.values()) {
-      if (g.length >= 2) pairsNow.push(g.slice(0, 2));
+      if (g.length >= 2 && g.every((c) => c.k === undefined)) pairsNow.push(g.slice(0, 2));
     }
     pairsNow.sort((a, b) => cardVal(a[0], level) - cardVal(b[0], level));
     if (pairsNow.length > 0) return pairsNow[0];
@@ -431,8 +455,7 @@ function decideBomb(
   // 【实战·炸弹多早炸】炸弹 ≥3 且对手牌不多（≤15）→ 主动用炸弹抢出牌权
   if (bombs.length >= 3 && minOppCount <= 15) {
     for (const b of bombs) {
-      const info = { type: 'BOMB' as PlayType, key: b.key, size: b.n, cards: b.cards };
-      if (canBeat(prev, info) && b.kind === 0 && b.n <= 5) return b.cards;
+      if (bombBeatInfo(b.cards, level, prev) && b.kind === 0 && b.n <= 5) return b.cards;
     }
   }
 
@@ -443,16 +466,14 @@ function decideBomb(
     minOppCount >= 12 && bombs.length >= 2
   ) {
     for (const b of bombs) {
-      const info = { type: 'BOMB' as PlayType, key: b.key, size: b.n, cards: b.cards };
-      if (canBeat(prev, info) && b.kind === 0 && b.n <= 5) return b.cards;
+      if (bombBeatInfo(b.cards, level, prev) && b.kind === 0 && b.n <= 5) return b.cards;
     }
   }
 
   // 【实战·炸最后大王】对手出单张级牌/大王（≥16）且对手牌不多（≤8）→ 炸掉夺回单牌控制权
   if (prev.type === 'SINGLE' && prev.key >= 16 && minOppCount <= 8) {
     for (const b of bombs) {
-      const info = { type: 'BOMB' as PlayType, key: b.key, size: b.n, cards: b.cards };
-      if (canBeat(prev, info)) return b.cards;
+      if (bombBeatInfo(b.cards, level, prev)) return b.cards;
     }
   }
 
@@ -460,8 +481,7 @@ function decideBomb(
   if (headSeat === partnerSeat) {
     if (minOppCount <= 3 && prev.type !== 'BOMB' && prev.type !== 'ROCKET') {
       for (const b of bombs) {
-        const info = { type: 'BOMB' as PlayType, key: b.key, size: b.n, cards: b.cards };
-        if (canBeat(prev, info) && b.kind === 0 && b.n <= 5) return b.cards;
+        if (bombBeatInfo(b.cards, level, prev) && b.kind === 0 && b.n <= 5) return b.cards;
       }
     }
     return null;
@@ -470,8 +490,7 @@ function decideBomb(
   // 对手剩牌极少（≤ 必须炸阈值）→ 必须炸
   if (minOppCount <= config.mustBombThreshold) {
     for (const b of bombs) {
-      const info = { type: 'BOMB' as PlayType, key: b.key, size: b.n, cards: b.cards };
-      if (canBeat(prev, info)) return b.cards;
+      if (bombBeatInfo(b.cards, level, prev)) return b.cards;
     }
   }
 
@@ -480,8 +499,7 @@ function decideBomb(
   const upperOppCount = handCounts[upperOppSeat];
   if (upperOppSeat === lastPlayBy && upperOppCount <= config.mustBombThreshold + 3) {
     for (const b of bombs) {
-      const info = { type: 'BOMB' as PlayType, key: b.key, size: b.n, cards: b.cards };
-      if (canBeat(prev, info) && b.kind === 0 && b.n <= 5) return b.cards;
+      if (bombBeatInfo(b.cards, level, prev) && b.kind === 0 && b.n <= 5) return b.cards;
     }
   }
 
@@ -493,8 +511,7 @@ function decideBomb(
   // 主攻型：手牌好的时候可以用炸弹抢出牌权
   if (role === 'aggressive' && hand.length <= 15) {
     for (const b of bombs) {
-      const info = { type: 'BOMB' as PlayType, key: b.key, size: b.n, cards: b.cards };
-      if (canBeat(prev, info) && b.kind === 0 && b.n <= 4) return b.cards;
+      if (bombBeatInfo(b.cards, level, prev) && b.kind === 0 && b.n <= 4) return b.cards;
     }
   }
 
@@ -540,8 +557,7 @@ function aiFollow(
     // 普通牌压不了 → 队友只剩 ≤3 张、对手也少 → 敢用小炸弹接回
     if (partnerCount <= 3 && minOppCount <= 4) {
       for (const b of bombCandidates(hand, level)) {
-        const info = { type: 'BOMB' as PlayType, key: b.key, size: b.n, cards: b.cards };
-        if (canBeat(prev, info) && b.kind === 0 && b.n <= 5) return b.cards;
+        if (bombBeatInfo(b.cards, level, prev) && b.kind === 0 && b.n <= 5) return b.cards;
       }
     }
     return null;
@@ -728,6 +744,14 @@ export function aiDecide(ctx: AIDecisionContext): AIDecisionResult {
     // 下家（左手边）手牌数：报牌后用于防守避让（不出下家张数牌型）
     const nextOppCount = handCounts[(mySeat + 1) % 4];
     const play = aiLead(hand, level, role, handCounts[partnerSeat], headSeat === partnerSeat, nextOppCount);
+    // 出口不变量（防御纵深）：根因已在 aiLead 候选侧修复；万一未来新增候选分支越界，
+    // 绝不把「不成牌型」的组合交给 gdApplyTurn。首攻不能 pass，退到最小单张（SINGLE 恒合法）。
+    if (!analyzePlay(play, level)) {
+      const smallest = [...hand].sort((a, b) => cardVal(a, level) - cardVal(b, level))[0];
+      return smallest
+        ? { play: [smallest], pass: false, reason: `首攻(${role})` }
+        : { play: null, pass: true, reason: '已出完' };
+    }
     return { play, pass: false, reason: `首攻(${role})` };
   }
 
@@ -740,8 +764,13 @@ export function aiDecide(ctx: AIDecisionContext): AIDecisionResult {
   const play = aiFollow(hand, prevInfo, level, mySeat, lastPlayBy, handCounts, role, config, headSeat, finished, ctx.roundPass);
 
   if (play) {
+    // 出口不变量（防御纵深）：与 C7 合法性复验同口径；根因已在 decideBomb / aiFollow
+    // 候选侧修复，此处仅保证「跟牌必须成牌型且能压上家」，非法候选一律让牌。
     const info = analyzePlay(play, level);
-    return { play, pass: false, reason: `跟牌(${role}, ${info?.type || '?'})` };
+    if (!info || !canBeat(prevInfo, info)) {
+      return { play: null, pass: true, reason: `无法压(${role})` };
+    }
+    return { play, pass: false, reason: `跟牌(${role}, ${info.type})` };
   }
 
   return { play: null, pass: true, reason: `无法压(${role})` };
