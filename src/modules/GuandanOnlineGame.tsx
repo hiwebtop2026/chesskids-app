@@ -6,6 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { enterFullscreen, exitFullscreen } from '../utils/fullscreen';
+import { requestStandaloneGuide } from '../utils/standalone';
 import { openGameWindow } from '../utils/gameWindow';
 import { playGdBombEffect, playGdWinEffect } from '../utils/gdEffects';
 import { GuandanCardFace, describePlay } from '../components/GuandanCardFace';
@@ -1569,6 +1570,13 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
                 }}
               >
                 🪟 独立窗口
+              </button>
+              <button className="gd-menu-btn" onClick={() => {
+                setMenuOpen(false);
+                try { enterFullscreen(); } catch { /* 忽略 */ }
+                requestStandaloneGuide();
+              }}>
+                📱 全屏游玩
               </button>
               <button className="gd-menu-btn" onClick={() => { copyRoomCode(); setMenuOpen(false); }}>
                 📋 复制房间号

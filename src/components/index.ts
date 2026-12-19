@@ -28,5 +28,7 @@ export { ErrorBoundary } from './ErrorBoundary';
 export { WeChatGuide } from './WeChatGuide';
 export type { WeChatGuideProps } from './WeChatGuide';
 
+export { StandaloneGuide } from './StandaloneGuide';
+
 export { GoBoard } from './GoBoard';
 export { ThreeJSGoBoard } from './ThreeJSGoBoard';
