@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useMemo, type CSSProperties } from 'react';
 import { enterFullscreen, exitFullscreen } from '../utils/fullscreen';
+import { requestStandaloneGuide } from '../utils/standalone';
 import { openGameWindow } from '../utils/gameWindow';
 import { playGdBombEffect, playGdWinEffect } from '../utils/gdEffects';
 import { GuandanCardFace, describePlay } from '../components/GuandanCardFace';
@@ -750,6 +751,13 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
                 }}
               >
                 🪟 独立窗口
+              </button>
+              <button className="gd-menu-btn" onClick={() => {
+                setMenuOpen(false);
+                try { enterFullscreen(); } catch { /* 忽略 */ }
+                requestStandaloneGuide();
+              }}>
+                📱 全屏游玩
               </button>
               <button className="gd-menu-btn" onClick={() => { applyHint(); setMenuOpen(false); }} disabled={!isMyTurn}>
                 💡 提示

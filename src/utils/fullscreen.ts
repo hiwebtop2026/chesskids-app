@@ -29,17 +29,34 @@ export function enterImmersive(): void {
 }
 
 export function enterFullscreen(): void {
-  if (isIOS()) { enterImmersive(); return; }
+  if (isIOS()) {
+    // iPhone Safari 不支持 Fullscreen API，只能靠沉浸模式隐藏站点外壳并收起地址栏。
+    // 但 iPadOS Safari 等提供 webkitRequestFullscreen：在沉浸模式之上再叠加真全屏，
+    // 能进一步隐藏浏览器工具栏；不支持或被调用策略拒绝时静默保留沉浸兜底。
+    enterImmersive();
+    try {
+      const docEl = document.documentElement as any;
+      const active = document.fullscreenElement || (document as any).webkitFullscreenElement;
+      if (!active && typeof docEl.webkitRequestFullscreen === 'function') {
+        const p = docEl.webkitRequestFullscreen();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      }
+    } catch { /* 忽略：沉浸兜底已生效 */ }
+    return;
+  }
   try {
-    const el = document.documentElement;
-    if (!document.fullscreenElement) {
-      if (!el.requestFullscreen) {
+    const el = document.documentElement as any;
+    if (!document.fullscreenElement && !(document as any).webkitFullscreenElement) {
+      if (el.requestFullscreen) {
+        const p = el.requestFullscreen();
+        if (p && typeof p.catch === 'function') p.catch(() => { enterImmersive(); }); // 被拒（手势外/权限）→ 沉浸兜底
+      } else if (el.webkitRequestFullscreen) {
+        const p = el.webkitRequestFullscreen();
+        if (p && typeof p.catch === 'function') p.catch(() => { enterImmersive(); });
+      } else {
         // Android WebView/微信内置浏览器等：无 Fullscreen API → 直接沉浸兜底
         enterImmersive();
-        return;
       }
-      const p = el.requestFullscreen();
-      if (p && typeof p.catch === 'function') p.catch(() => { enterImmersive(); }); // 被拒（手势外/权限）→ 沉浸兜底
     }
   } catch { enterImmersive(); }
 }
@@ -47,8 +64,12 @@ export function enterFullscreen(): void {
 export function exitFullscreen(): void {
   if (isImmersive()) { document.body.classList.remove('ios-immersive'); }
   try {
+    const doc = document as any;
     if (document.fullscreenElement) {
-      const p = document.exitFullscreen?.();
+      const p = doc.exitFullscreen?.();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } else if (doc.webkitFullscreenElement && doc.webkitExitFullscreen) {
+      const p = doc.webkitExitFullscreen();
       if (p && typeof p.catch === 'function') p.catch(() => {});
     }
   } catch { /* 忽略 */ }

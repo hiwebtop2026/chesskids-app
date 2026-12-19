@@ -1,0 +1,89 @@
+/* ==========================================================================
+   iOS Safari 全屏游玩引导（StandaloneGuide）
+   - 默认短暂出现、可关闭，不会长期遮挡牌桌；横屏下进一步压扁
+   - 只在 iOS Safari 非 standalone 时由组件渲染，其它环境零影响
+   ========================================================================== */
+.gd-standalone-guide {
+  position: fixed;
+  top: calc(6px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: min(420px, 92vw);
+  padding: 4px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 196, 119, 0.32);
+  background: rgba(5, 18, 12, 0.9);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #f0e4c8;
+  font: 600 11.5px/1.3 system-ui, -apple-system, "PingFang SC", sans-serif;
+  pointer-events: none;
+}
+.gd-standalone-guide > * { pointer-events: auto; }
+.gd-standalone-main {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.gd-standalone-icon { font-size: 13px; }
+.gd-standalone-text { overflow: hidden; text-overflow: ellipsis; }
+.gd-standalone-act {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(232, 196, 119, 0.3);
+  border-radius: 50%;
+  background: rgba(232, 196, 119, 0.12);
+  color: #ffe2ad;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.gd-standalone-act:active { background: rgba(232, 196, 119, 0.3); }
+.gd-standalone-steps {
+  flex: 1 0 100%;
+  padding: 6px 10px 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-weight: 400;
+  line-height: 1.5;
+  white-space: normal;
+}
+.gd-standalone-steps p { margin: 3px 0; }
+.gd-standalone-note { color: #a9bdb2; font-size: 10.5px; }
+
+/* 横屏矮屏：单行胶囊、更小字号，避免挤压对局区 */
+@media (max-height: 520px) {
+  .gd-standalone-guide {
+    top: calc(3px + env(safe-area-inset-top));
+    max-width: min(360px, 78vw);
+    padding: 2px 4px;
+    font-size: 10.5px;
+  }
+  .gd-standalone-main { padding: 2px 6px; }
+  .gd-standalone-act { width: 21px; height: 21px; font-size: 12px; }
+  .gd-standalone-steps { font-size: 10.5px; }
+}
+
+/* 已是主屏启动/全屏态时不显示（组件已判断，这里再做一层保险） */
+@media all and (display-mode: standalone) {
+  .gd-standalone-guide { display: none !important; }
+}

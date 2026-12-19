@@ -6,7 +6,7 @@
 
 import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import {
-  UserProfile, ErrorBoundary, WeChatGuide,
+  UserProfile, ErrorBoundary, WeChatGuide, StandaloneGuide,
 } from './components';
 import { useProgressStore } from './store';
 import { isWeChatBrowser } from './utils/wechat';
@@ -336,6 +336,7 @@ const App: React.FC = () => {
         {popupKind === 'gd-ai'
           ? <GuandanGame onExit={exitPopup} />
           : <GuandanOnlineGame onExit={exitPopup} />}
+        <StandaloneGuide />
       </div>
     );
   }
@@ -652,6 +653,7 @@ const App: React.FC = () => {
           onClose={() => setShowWeChatGuide(false)}
         />
       )}
+      <StandaloneGuide />
     </div>
   );
 };

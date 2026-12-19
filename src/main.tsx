@@ -6,6 +6,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import './styles/global.css';
+import './styles/standalone-guide.css';
 // 掼蛋舞台样式改为按需加载：由 GuandanGame / GuandanOnlineGame 各自 import，
 // 不玩掼蛋的用户不再下载/解析这 30+KB（Vite 会把它拆进掼蛋异步 chunk）
 
