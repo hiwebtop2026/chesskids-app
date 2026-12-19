@@ -12,6 +12,8 @@ test-results/
 playwright-report/
 blob-report/
 .playwright/
+coverage/
+vitest.config.ts.timestamp-*.mjs
 
 # Desktop smoke-test artifacts
 desktop/.smoke/
