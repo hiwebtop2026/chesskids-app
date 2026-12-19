@@ -19,9 +19,11 @@ import { loadPeerJS, reloadPeerJS } from '../utils/peerjsLoader';
 import { GuandanServerClient, type GDServerPlayer } from '../utils/guandanServerClient';
 // 纯规则/常量统一从共享引擎导入（不再从单机模块反向 import，联机包体不再带入单机 AI）
 import {
-  type GCard, type PlayInfo, analyzePlay, canBeat, cardVal, rankName,
-  groupHand, groupByR, findSeq,
+  type GCard, analyzePlay, canBeat, cardVal, rankName, groupHand, allBeats,
 } from '../engine/guandan/core.ts';
+// M2 核心归一：唯一选牌口径 + 共享提示 hook（候选枚举与 AI 同源 core.allBeats）
+import { deriveLastPlayInfo, evaluateSelection, selectionText } from '../engine/guandan/selection.ts';
+import { useGdHint } from './guandan/useGdHint';
 import {
   aiDecide, generateAINames,
   type GDAIDifficulty, type AIPlayer,
@@ -941,8 +943,9 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     // 手动出牌：先校验牌型（非法时抖动 + 提示音，不再静默）；自动出牌路径由 AI 保证合法
     if (!cardsOverride) {
       const info = analyzePlay(cards, game!.level);
-      const prevInfo = game!.lastPlay ? analyzePlay(game!.lastPlay.cards, game!.level) : null;
-      const ok = !!info && (!prevInfo || canBeat(prevInfo, info));
+      const prevInfo = deriveLastPlayInfo(game!.lastPlay, game!.level);
+      // 与选牌判定 / 单机同一口径（selection.ts）；非法出牌仍抖动 + 提示音并保留选中
+      const ok = evaluateSelection(info, prevInfo).canPlay;
       if (!ok) {
         setInvalidAt(Date.now());
         playGdSfx('pass');
@@ -980,7 +983,8 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
   const autoPlaySmallest = useCallback(() => {
     if (!game || !isMyTurn) return;
     if (game.lastPlay) {
-      const prev = analyzePlay(game.lastPlay.cards, game.level)!;
+      const prev = deriveLastPlayInfo(game.lastPlay, game.level);
+      if (!prev) return;
       const beats = allBeats(myHand, prev, game.level);
       if (beats.length > 0) {
         let min = beats[0];
@@ -1049,96 +1053,15 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     }
   };
 
-  // 连续点击提示：依次切换所有可压方案（先同型从小到大，再炸弹/同花顺/王炸），不限同类牌型
-  const hintBeatsRef = useRef<number[][]>([]);
-  const hintKeyRef = useRef('');
-  const hintIdxRef = useRef(-1);
-  const applyHint = () => {
-    if (!game || !isMyTurn) return;
-    if (!game.lastPlay) {
-      const g = groupByR(myHand);
-      let best: GCard[] | null = null;
-      for (const gr of g.values()) {
-        if (!best || cardVal(gr[0], game.level) < cardVal(best[0], game.level)) best = gr.slice(0, 1);
-      }
-      if (best) setSelected(best.map((c) => c.id));
-      return;
-    }
-    const prevInfo = analyzePlay(game.lastPlay.cards, game.level)!;
-    const key = `${game.lastPlayBy}:${game.lastPlay.cards.map((c) => c.id).join(',')}`;
-    if (hintKeyRef.current !== key) {
-      hintKeyRef.current = key;
-      hintIdxRef.current = -1;
-      hintBeatsRef.current = allBeats(myHand, prevInfo, game.level).map((b) => b.map((c) => c.id));
-    }
-    const beats = hintBeatsRef.current;
-    if (!beats.length) return;
-    hintIdxRef.current = (hintIdxRef.current + 1) % beats.length;
-    setSelected(beats[hintIdxRef.current]);
-  };
-
-  // 所有炸弹候选（4炸→5炸→同花顺→王炸 升序）
-  function bombCandidates(hand: GCard[], level: number): { cards: GCard[]; kind: number; n: number; key: number }[] {
-    const groups = groupByR(hand);
-    const kings = hand.filter((c) => c.k !== undefined);
-    const out: { cards: GCard[]; kind: number; n: number; key: number }[] = [];
-    for (const g of groups.values()) {
-      if (g.some((c) => c.k !== undefined)) continue;
-      if (g.length >= 4) out.push({ cards: g.slice(0, 4), kind: 0, n: g.length, key: cardVal(g[0], level) });
-    }
-    for (const s of ['S', 'H', 'C', 'D']) {
-      const sc = hand.filter((c) => c.s === s && c.k === undefined);
-      const ranks = [...new Set(sc.map((c) => c.r))].filter((r) => r >= 3 && r <= 14).sort((a, b) => b - a);
-      for (let i = 0; i + 4 < ranks.length; i++) {
-        let len = 1;
-        while (i + len < ranks.length && ranks[i + len] === ranks[i] - len) len++;
-        if (len >= 5) {
-          const want = ranks.slice(i, i + 5);
-          const cards = want.map((r) => sc.find((c) => c.r === r)!);
-          out.push({ cards, kind: 1, n: 5, key: want[0] });
-          i += 4;
-        }
-      }
-    }
-    if (kings.length === 4) out.push({ cards: kings, kind: 2, n: 4, key: 0 });
-    out.sort((a, b) => (a.kind !== b.kind ? a.kind - b.kind : (a.kind === 0 ? (a.n !== b.n ? a.n - b.n : a.key - b.key) : (a.kind === 1 ? a.key - b.key : 0))));
-    return out;
-  }
-
-  // 所有能压 prev 的方案（同型从小到大 + 炸弹/同花顺/王炸），供连续点击提示循环切换
-  function allBeats(hand: GCard[], prev: PlayInfo, level: number): GCard[][] {
-    const out: GCard[][] = [];
-    const push = (cards: GCard[]) => {
-      const info = analyzePlay(cards, level);
-      if (info && canBeat(prev, info)) out.push(cards);
-    };
-    const groups = groupByR(hand);
-    const norm = [...groups.values()].filter((g) => !g.some((c) => c.k !== undefined));
-    if (prev.type === 'SINGLE') {
-      const cands: GCard[] = [];
-      for (const g of norm) cands.push(g[0]);
-      for (const k of hand.filter((c) => c.k !== undefined)) cands.push(k);
-      cands.sort((a, b) => cardVal(a, level) - cardVal(b, level));
-      cands.forEach((c) => push([c]));
-    } else if (prev.type === 'PAIR') {
-      norm.filter((g) => g.length >= 2).sort((a, b) => cardVal(a[0], level) - cardVal(b[0], level)).forEach((g) => push(g.slice(0, 2)));
-    } else if (prev.type === 'TRIPLE') {
-      norm.filter((g) => g.length >= 3).sort((a, b) => cardVal(a[0], level) - cardVal(b[0], level)).forEach((g) => push(g.slice(0, 3)));
-    } else if (prev.type === 'TRIPLE_PAIR') {
-      for (const t of norm.filter((g) => g.length >= 3).sort((a, b) => cardVal(a[0], level) - cardVal(b[0], level))) {
-        const p = norm.find((g) => g !== t && g.length >= 2);
-        if (p) push([...t.slice(0, 3), ...p.slice(0, 2)]);
-      }
-    } else if (prev.type === 'STRAIGHT') {
-      for (let min = prev.key + 1; min <= 10; min++) { const seq = findSeq(hand, 5, min - 1, false); if (seq) push(seq); }
-    } else if (prev.type === 'PAIR_SEQ') {
-      for (let min = prev.key + 2; min <= 14; min += 2) { const seq = findSeq(hand, prev.size, min - 1, true); if (seq) push(seq); }
-    } else if (prev.type === 'PLANE') {
-      for (let min = prev.key + 3; min <= 14; min += 3) { const seq = findSeq(hand, prev.size, min - 1, false, true); if (seq) push(seq); }
-    }
-    for (const b of bombCandidates(hand, level)) push(b.cards);
-    return out;
-  }
+  // 连续点击提示：与单机共用 selection.ts 纯函数核 + useGdHint（候选枚举统一 core.allBeats）
+  const { applyHint } = useGdHint({
+    hand: myHand,
+    level: game?.level ?? 2,
+    lastPlay: game?.lastPlay ?? null,
+    lastPlayBy: game?.lastPlayBy ?? -1,
+    enabled: isMyTurn,
+    onSelect: setSelected,
+  });
 
   // ============ 自动加入（微信引导页跳转） ============
   useEffect(() => {
@@ -1265,17 +1188,15 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     () => (game && selectedCards.length > 0 ? analyzePlay(selectedCards, game.level) : null),
     [selectedCards, game?.level],
   );
+  // lastPlay 派生与选牌判定统一走 selection.ts（与单机同一口径）
   const prevInfo = useMemo(
-    () => (game?.lastPlay ? analyzePlay(game.lastPlay.cards, game.level) : null),
+    () => deriveLastPlayInfo(game?.lastPlay, game?.level ?? 2),
     [game?.lastPlay, game?.level],
   );
-  const selBeats = !!selInfo && (!prevInfo || canBeat(prevInfo, selInfo));
-  const canPlay = !!selInfo && selBeats && isMyTurn;
-  const selText = selectedCards.length === 0
-    ? ''
-    : selInfo
-      ? `${describePlay(selInfo)}${selBeats ? '' : ' · 压不过上家'}`
-      : `${selectedCards.length} 张 · 不成牌型`;
+  const { selBeats, canPlay: canPlayRules } = evaluateSelection(selInfo, prevInfo);
+  // 联机既有口径：在纯规则判定之上显式叠加轮次门禁（单机不含 isMyTurn，保持不变）
+  const canPlay = canPlayRules && isMyTurn;
+  const selText = selectionText(selectedCards.length, selInfo, selBeats, describePlay);
   const canPass = isMyTurn && !!game?.lastPlay;
 
   // ============ 渲染：大厅 ============

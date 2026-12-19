@@ -556,10 +556,16 @@
 .gd3-stage .gd-hand::-webkit-scrollbar { display: none; }
 .gd3-stage .gd-hand-grouped {
   flex-wrap: wrap;
-  align-items: flex-end;
-  align-content: flex-start;
+  /* 理牌分组居中：.gd-hand 在 :1239 被覆盖为 column + wrap，交叉轴（水平）上的
+     多列分布由 align-content 决定；原 flex-start 让所有列贴左，造成「一键理牌后
+     牌面未居中」。用 safe center 渐进增强：内容超宽时退化为 flex-start，避免开头被裁。 */
+  align-items: center;
+  align-content: center;
+  align-content: safe center;
   gap: 8px 8px !important;
   overflow-y: auto;
+  /* :1239 的 overflow:hidden 会覆盖上面的 overflow-y 并锁死横向滚动，窄屏补一条 */
+  overflow-x: auto !important;
   padding-top: 4px !important;
   padding-bottom: 6px !important;
 }
