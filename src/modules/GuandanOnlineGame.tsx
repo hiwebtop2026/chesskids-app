@@ -851,6 +851,18 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     return () => ro.disconnect();
   }, [handEl]);
 
+  // 悬浮操作区实测高度 → --gd-actions-h；.gd-table 底部按「手牌 + 操作区」让位，避免南出牌区被压
+  const [actionsEl, setActionsEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const table = tableRef.current;
+    if (!actionsEl || !table) return;
+    const apply = () => table.style.setProperty('--gd-actions-h', `${Math.round(actionsEl.getBoundingClientRect().height)}px`);
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(actionsEl);
+    return () => ro.disconnect();
+  }, [actionsEl]);
+
   // 本局开始时的级别（结算面板展示升/降级差）
   const levelBeforeRef = useRef(game?.level ?? 2);
   useEffect(() => {
@@ -892,7 +904,10 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     winFxRef.current = true;
     const head = game.finished[0];
     if (head === undefined) return;
-    const win = teamOf(head) === teamOf(mySeat);
+    // 打 A 局须双上过 A（winnerTeam 指向过 A 方）才算胜；普通局按头游所属队判定
+    const win = game.winnerTeam != null
+      ? game.winnerTeam === teamOf(mySeat)
+      : levelBeforeRef.current !== 14 && teamOf(head) === teamOf(mySeat);
     playGdSfx(win ? 'win' : 'lose');
     if (win && tableRef.current) {
       try { playGdWinEffect(tableRef.current); } catch { /* 忽略 */ }
@@ -1533,7 +1548,9 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     }
     return order;
   })();
-  const myTeamWin = finalOrder.length > 0 && teamOf(finalOrder[0]) === teamOf(mySeat);
+  const myTeamWin = game.winnerTeam != null
+    ? game.winnerTeam === teamOf(mySeat)
+    : levelBeforeRef.current !== 14 && finalOrder.length > 0 && teamOf(finalOrder[0]) === teamOf(mySeat);
 
   // 席位剩余张数（始终显示 + 环形进度）
   const seatCount = (seat: number) => {
@@ -1730,9 +1747,10 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
 
       <div
         key={invalidAt}
+        ref={setActionsEl}
         className={`gd-actions ${game.finished.includes(mySeat) ? 'gd-actions-finished' : ''} ${invalidAt ? 'gd-shake' : ''}`}
       >
-        <span className="gd-turn-hint">
+        <span className="gd-turn-hint" aria-live="polite">
           {game.phase === 'over' ? game.resultText
             : game.finished.includes(mySeat)
               ? (headSeat === mySeat

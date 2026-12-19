@@ -1032,6 +1032,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
 }
 .gd3-stage .gd-seat-count::before {
   content: "";
@@ -1161,7 +1162,8 @@
   .gd3-stage .gd-seat,
   .gd3-stage .gd-menu-panel,
   .gd3-stage .gd-overlay,
-  .gd3-stage .gd-top-handle {
+  .gd3-stage .gd-top-handle,
+  .gd3-stage .gd-partner-cards {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
@@ -1431,14 +1433,15 @@
   /* 窄列下不能让席位名被压成 0：给最小宽度 + 允许胶囊溢出列宽（与 main 行为一致） */
   .gd3-stage .gd-seat { max-width: none; }
   .gd3-stage .gd-seat-name {
-    flex: 0 1 auto;
-    min-width: 3.8em;
+    flex: 1 1 auto;
+    min-width: 3.5em;
     max-width: 9em;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .gd3-stage .gd-seat-count { font-size: 10.5px !important; }
+  .gd3-stage .gd-seat-count { flex: 0 0 auto; font-size: 10.5px !important; }
+  .gd3-stage .gd-rank { display: none !important; }
   .gd3-stage .gd-center-play { z-index: 0 !important; }
 }
 
@@ -1455,6 +1458,11 @@
   .gd3-stage .gd-btn { padding: 8px 14px !important; font-size: 13px !important; }
   .gd3-stage .gd-sel-chip { bottom: calc(100% + 22px); font-size: 11.5px; padding: 4px 12px; }
 }
+/* 320~360px 极窄屏：降低按钮 min-width/padding，避免「一键理牌」折行（global.css 的 72px 下限过宽） */
+@media (max-width: 360px) {
+  .gd3-stage .gd-actions { gap: 5px !important; }
+  .gd3-stage .gd-btn { min-width: 56px !important; padding: 8px 8px !important; font-size: 12px !important; }
+}
 
 /* ==========================================================================
    Review 修复：南家出牌区不再被手牌坞遮挡
@@ -1462,7 +1470,7 @@
    - 改为在舞台根部（.gd-table）预留「手牌坞 + 悬浮操作区」高度，让出牌区落在预留带之上
    ========================================================================== */
 .gd3-stage.gd-table {
-  padding-bottom: calc(var(--gd-hand-h, 104px) + var(--gd-actions-h, 46px)) !important;
+  padding-bottom: calc(var(--gd-hand-h, 104px) + var(--gd-actions-h, 56px)) !important;
 }
 .gd3-stage .gd-seats {
   padding-bottom: 0 !important;

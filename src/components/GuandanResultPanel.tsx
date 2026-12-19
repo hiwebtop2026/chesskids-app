@@ -60,10 +60,10 @@ export function GuandanResultPanel({
         <span>当前级别</span>
         <b>过 {rankName(level)}</b>
         {delta > 0 && <span className="gd-up-badge">升 {delta} 级</span>}
-        {delta < 0 && (levelBefore >= 14
-          ? <span className="gd-down-badge">打 A 未过 · 回到 {rankName(level)}</span>
-          : <span className="gd-down-badge">回落 {Math.abs(delta)} 级</span>)}
-        {delta === 0 && win && <span className="gd-up-badge">保级</span>}
+        {delta < 0 && levelBefore >= 14 && <span className="gd-down-badge">打 A 未过 · 退回 {rankName(level)} 重打</span>}
+        {delta < 0 && levelBefore < 14 && <span className="gd-down-badge">回落 {Math.abs(delta)} 级</span>}
+        {delta === 0 && win && levelBefore >= 14 && <span className="gd-up-badge">过 A · 获胜</span>}
+        {delta === 0 && win && levelBefore < 14 && <span className="gd-up-badge">保级</span>}
       </div>
 
       {profile && (

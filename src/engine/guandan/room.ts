@@ -84,8 +84,11 @@ export function validateGDState(st: GDGameState): GDGameState {
     changed = true;
   }
   // 4. 只剩一个活人 → 游戏结束（防御：死循环）
+  // 仅当该最后活人「已无牌」才提前结束；若其仍持有手牌，必须让其出完最后一手，
+  // 由 gdApplyTurn 的「四人出完」结算块正常结算（升级/打A/进贡/名次）。
+  // 否则会拦截最后一手出牌，导致非 duo 的结算与打A分支不可达。
   const alive = [0, 1, 2, 3].filter((p) => !cleanedFinished.includes(p));
-  if (alive.length <= 1 && cleanedFinished.length >= 3) {
+  if (alive.length <= 1 && cleanedFinished.length >= 3 && st.hands[alive[0]]?.length === 0) {
     // 把最后一个活人也加入 finished，按顺序排名
     if (alive.length === 1 && !cleanedFinished.includes(alive[0])) {
       const finalFinished = [...cleanedFinished, alive[0]];
@@ -183,7 +186,7 @@ export function gdApplyTurn(prev: GDGameState, player: number, play: GCard[] | n
     // 出牌后推进轮次：跳过头游等已出完玩家
     const nextSeat = nextAliveSeat(player + 1, finished);
     return {
-      ...st, hands,
+      ...st, hands, finished,
       lastPlay: { player, cards: play }, lastPlayBy: player, roundPass: [], roundPlays, roundEnded: false,
       current: nextSeat, turnStart: nextSeat,
     };
