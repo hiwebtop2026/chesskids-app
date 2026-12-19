@@ -1,5 +1,23 @@
 # 交接文档 — 新会话续接（M1 实跑验证）
 
+> **【历史归档 · 已失效 / HISTORICAL ARCHIVE — DO NOT FOLLOW】**
+> 归档时间：2026-12-19 17:30，由 `docs/restructure/HANDOFF.md` 移入本目录。
+> 本文是 02:48 沙箱 broker 故障期的**临时会话交接稿**。故障已解除、续接使命已完成，
+> 下文所有「当前状态 / git 状态 / 阻塞项 / 待办 / 回滚命令 / 质量门」均为当时快照，
+> **不可作为现行依据，勿按其中的指令执行**。
+>
+> 现行依据：`docs/restructure/qa/` 下的 m1/m2a/m2b/m2c 交付报告与验收清单，
+> 以及 `tests/guandan/` 下的回归用例；远端 `main` 的 PR #11–#14 已全部合并。
+>
+> 主要失效点：
+> - Playwright 已降级 `@playwright/test@1.44.1` 并跑通 9 视口 41/41；
+> - M1 早已 commit 并合并，第二节的「未 commit 改动」与回滚命令均已过期；
+> - 第四节 `room.ts` 非结算分支丢 `finished` 的引擎 bug 已在 **M2a 真修**，并补 `room-finished.spec.ts`；
+> - 「是否修引擎属 M2 范围，勿擅自扩大」的限制已随 M2a 用户授权解除；
+> - 质量门已从 CONCERNS 升为 PASS（lint/build、Vitest 75/75、Playwright 41/41）。
+
+---
+
 > 生成时间：2026-12-19 02:48。原因：当前会话 Bash 环境被 WorkBuddy 沙箱 broker 故障阻塞
 > （`operation not permitted: /dev/null`、`CODEBUDDY_BROKER_PROTOCOL_ERROR 8192/8192`），
 > 需新开会话恢复 shell 后继续。本文件是无缝续接的唯一依据。
