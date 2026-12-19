@@ -1,8 +1,26 @@
 name: Deploy to GitHub Pages
 
+# 发布审批门 / Release approval gate
+# 新口径：任何 main / master 变更都不再自动上线 GitHub Pages。
+# 依据：docs/restructure/qa/m2-closeout-gate-review.md §4.4 与
+#       docs/restructure/qa/m2-closeout-release-checklist.md §3.3-1 / D-R3
+#       要求「发布签字须单独人工审批」。原先的 on.push 会让每次 main 变更
+#       （含 PR 合并、回滚 revert）绕过签字直接部署，与该要求冲突。
+# 因此移除 on.push，只保留 workflow_dispatch 作为唯一、受控的发布通道：
+# 每次部署都必须由有权限的人主动发起并显式选择分支/ref，这一步即人工审批动作，
+# 且全程留在 Actions 运行记录与审计日志中。
+#
+# 手动发布 SOP（须在发布签字人批准后才执行）：
+#   1. 确认 main 已合入待发布内容，且 M2 发布清单已由主理人 / QA 负责人签字。
+#   2. GitHub → Actions → Deploy to GitHub Pages → Run workflow →
+#      Use workflow from: main → Run workflow。
+#      或命令行：gh workflow run deploy.yml --repo hiwebtop2026/chesskids-app --ref main
+#   3. 确认 build → deploy 均成功，核对 github-pages environment 的 page_url。
+#
+# 维护约束：不要恢复 on.push / 其它自动部署触发。
+# github-pages environment 的 deployment_branch_policy 仍限制仅 main 分支可部署，
+# 作为 dispatch 选错 ref 时的第二道防线（仓库设置，不在本文件内）。
 on:
-  push:
-    branches: [main, master]
   workflow_dispatch:
 
 permissions:
@@ -39,8 +57,11 @@ jobs:
         with:
           path: ./dist
 
+  # fail-closed 兜底：即使将来误加了新的自动触发事件，deploy job 也只接受
+  # 手动 workflow_dispatch 发起的运行，杜绝自动部署路径被重新引入。
   deploy:
     needs: build
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
