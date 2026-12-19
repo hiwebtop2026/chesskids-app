@@ -662,6 +662,11 @@ export interface AIDecisionContext {
   finished: number[];   // 已出完的座位
   roundPass: number[];  // 本轮已 pass 的座位
   difficulty: GDAIDifficulty;
+  /**
+   * 可选配置注入（M2 / D2：单机把学习档案的 evalParams 注入四档 AI）。
+   * 只覆盖权重/阈值，不覆盖 difficulty：四档（含 mistakeChance）仍是唯一难度真相。
+   */
+  configOverride?: Partial<ReturnType<typeof getAIConfig>>;
 }
 
 export interface AIDecisionResult {
@@ -672,7 +677,18 @@ export interface AIDecisionResult {
 
 export function aiDecide(ctx: AIDecisionContext): AIDecisionResult {
   const { hand, level, mySeat, lastPlay, lastPlayBy, handCounts, finished, difficulty } = ctx;
-  const config = getAIConfig(difficulty);
+  // M2 / D2：默认走四档配置；单机可注入学习档案 evalParams 覆盖权重/阈值。
+  // difficulty / mistakeChance / thinkDelay 属于四档难度梯度，强制回写为档位本身，
+  // 保证注入只影响 13 个评估权重字段，不会冲刷难度分级与失误概率。
+  const base = getAIConfig(difficulty);
+  const config: ReturnType<typeof getAIConfig> = ctx.configOverride
+    ? {
+        ...base, ...ctx.configOverride,
+        difficulty: base.difficulty,
+        mistakeChance: base.mistakeChance,
+        thinkDelay: base.thinkDelay,
+      }
+    : base;
 
   // 已出完 → 不该调用
   if (finished.includes(mySeat)) {
