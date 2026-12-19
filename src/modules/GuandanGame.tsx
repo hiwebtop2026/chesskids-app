@@ -1326,6 +1326,18 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     return () => ro.disconnect();
   }, [handEl]);
 
+  // 悬浮操作区实测高度 → --gd-actions-h；.gd-table 底部按「手牌 + 操作区」让位，避免南出牌区被压
+  const [actionsEl, setActionsEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const table = tableRef.current;
+    if (!actionsEl || !table) return;
+    const apply = () => table.style.setProperty('--gd-actions-h', `${Math.round(actionsEl.getBoundingClientRect().height)}px`);
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(actionsEl);
+    return () => ro.disconnect();
+  }, [actionsEl]);
+
   // 新一局/进贡后手牌变多 → 清空上一次的预选，避免残留 id 选错牌
   useEffect(() => {
     const len = me.length;
@@ -1338,9 +1350,10 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     if (!game || game.phase !== 'over') { winFxRef.current = false; return; }
     if (winFxRef.current) return;
     winFxRef.current = true;
+    // 打 A 局只有双上过 A（winnerTeam===0）才算胜；普通局按头游所属队判定，避免「打 A 未过」仍放烟花
     const myWin = game.winnerTeam != null
       ? game.winnerTeam === 0
-      : game.finished.length > 0 && (game.finished[0] === 0 || game.finished[0] === 2);
+      : levelBeforeRef.current !== 14 && game.finished.length > 0 && (game.finished[0] === 0 || game.finished[0] === 2);
     if (myWin) playGdSfx('win'); else playGdSfx('lose');
     if (myWin && tableRef.current) {
       try { playGdWinEffect(tableRef.current); } catch { /* 特效失败不影响结算 */ }
@@ -1436,10 +1449,10 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     }
     return order;
   })();
-  // 胜方：头游所在队即胜；打 A 双上时引擎会给出 winnerTeam，优先采用（普通局该字段为 null）
+  // 胜方：打 A 局须双上过 A（winnerTeam===0）；普通局头游所在队即胜
   const myTeamWin = game.winnerTeam != null
     ? game.winnerTeam === 0
-    : finalOrder.length > 0 && (finalOrder[0] === 0 || finalOrder[0] === 2);
+    : levelBeforeRef.current !== 14 && finalOrder.length > 0 && (finalOrder[0] === 0 || finalOrder[0] === 2);
 
   // 对家明牌（头游后统一渲染，人机 / 联机共用同一套小牌面）
   const renderPartnerCards = (seat: number) => {
@@ -1607,9 +1620,10 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
       {/* 操作区 */}
       <div
         key={invalidAt}
+        ref={setActionsEl}
         className={`gd-actions ${game.finished.includes(0) ? 'gd-actions-finished' : ''} ${invalidAt ? 'gd-shake' : ''}`}
       >
-        <span className="gd-turn-hint">
+        <span className="gd-turn-hint" aria-live="polite">
           {game.phase === 'over' ? game.resultText
             : game.finished.includes(0)
               ? (headSeat === 0

@@ -7,6 +7,12 @@ dist/
 dist-desktop/
 release/
 
+# Test artifacts
+test-results/
+playwright-report/
+blob-report/
+.playwright/
+
 # Desktop smoke-test artifacts
 desktop/.smoke/
 
@@ -20,6 +26,7 @@ desktop/.smoke/
 # OS
 .DS_Store
 Thumbs.db
+._*
 
 # Environment
 .env
