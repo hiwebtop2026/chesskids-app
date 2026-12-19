@@ -29,10 +29,14 @@ import {
 import {
   type GCard, type PlayInfo, type PlayType,
   SUIT_SYMBOL, rankName, levelRank, cardVal, isWild, groupByR, groupHand,
-  analyzePlay, canBeat, buildDeck, shuffle, findSmallestBeat, allBeats,
+  analyzePlay, canBeat, findSmallestBeat, allBeats,
   bombCandidates, findStraightFlush,
 } from '../engine/guandan/core.ts';
 export * from '../engine/guandan/core.ts';
+// M2 状态机归一：单机与联机共用 room.ts 的唯一状态类型 / 唯一回合引擎 / 唯一开局函数。
+import {
+  type GDGameState, gdApplyTurn, gdNewGame, nextAliveSeat,
+} from '../engine/guandan/room.ts';
 
 
 // ================================================================
@@ -620,30 +624,13 @@ export function aiPlay(
 // ================================================================
 // 组件
 // ================================================================
-interface GameState {
-  hands: GCard[][];
-  level: number;
-  current: number;
-  lastPlay: { player: number; cards: GCard[]; info: PlayInfo } | null;
-  lastPlayBy: number; // 上一出牌人
-  turnStart: number;
-  finished: number[]; // 出完顺序（玩家 index）
-  roundPass: number[]; // 本轮已 pass 的玩家
-  /** 本轮各方位已出的牌（一轮出完才清理），用于方位展示 */
-  roundPlays: { player: number; cards: GCard[]; roundId: number }[];
-  /** 一圈全过后标记为 true：保留出牌信息显示，直到下一次出牌才清除 */
-  roundEnded: boolean;
-  /** 当前轮次号：出牌区显示层只认当前轮，上一轮记录即使残留也不显示 */
-  roundId: number;
-  phase: 'idle' | 'playing' | 'over';
-  winnerTeam: number | null;
-  resultText: string;
-  gongMessage: string;
-  /** 打 A 连续未过局数（连续 3 把不过退回 2 重新打） */
-  aStrikes: number;
-  /** 双下进贡计划（结算时设置，下一局发牌后自动进贡/还贡） */
-  tributePlan: { from: number; to: number }[] | null;
-}
+/**
+ * M2 状态机归一：单机不再自造 GameState，直接使用 room.ts 的 GDGameState。
+ * 唯一差异是旧状态把牌型分析结果 `info` 塞进 lastPlay；现在改为由
+ * `lastPlay.cards + level` 经 analyzePlay 派生（见 lastPlayInfo），
+ * 状态本身保持可序列化、与联机/服务端完全同构。
+ */
+type GameState = GDGameState;
 
 const NAMES = ['你', '对手A', '队友', '对手B'];
 const SEAT_NAMES_SHORT = ['南', '西', '北', '东'];
@@ -735,72 +722,12 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     preSortRef.current = null;
     setSortMode('rank');
     levelBeforeRef.current = prevLevel ?? 2;
-    const deck = shuffle(buildDeck());
-    const hands: GCard[][] = [[], [], [], []];
-    deck.forEach((c, i) => hands[i % 4].push(c));
     const lv = prevLevel ?? 2;
-    // 双下进贡/还贡：末游/三游进贡给头游/二游最大牌，头游/二游还一张 ≤10 的牌
-    // 职业规则：进贡方持有红桃级牌（变牌）可抗贡——免进贡（也不收还贡），本局抗贡者先出
-    let gong = '';
-    let antiSeat: number | undefined;
-    if (tributePlan && tributePlan.length > 0) {
-      for (const t of tributePlan) {
-        const from = hands[t.from];
-        const to = hands[t.to];
-        if (from.length === 0 || to.length === 0) continue;
-        // 抗贡判定（职业规则）：进贡方持有红桃级牌（变牌）或持有两张大王 → 抗贡（免进贡也不收还贡）
-        const hasWild = from.some((c) => isWild(c, lv));
-        const hasTwoBigJokers = from.filter((c) => c.k === 1).length >= 2;
-        if (hasWild || hasTwoBigJokers) {
-          gong += `${NAMES[t.from]} ${hasTwoBigJokers ? '持有两张大王' : '持有红桃级牌'}，抗贡！；`;
-          if (antiSeat === undefined) antiSeat = t.from;
-          continue;
-        }
-        let maxIdx = 0;
-        for (let i = 1; i < from.length; i++) {
-          if (cardVal(from[i], lv) > cardVal(from[maxIdx], lv)) maxIdx = i;
-        }
-        const given = from.splice(maxIdx, 1)[0];
-        let backIdx = -1;
-        for (let i = 0; i < to.length; i++) {
-          const c = to[i];
-          if (c.k === undefined && cardVal(c, lv) <= 10 && !isWild(c, lv)) {
-            if (backIdx < 0 || cardVal(c, lv) < cardVal(to[backIdx], lv)) backIdx = i;
-          }
-        }
-        if (backIdx >= 0) {
-          const back = to.splice(backIdx, 1)[0];
-          to.push(given);
-          from.push(back);
-          gong += `${NAMES[t.from]} 进贡 ${rankName(given.r)}${given.k === undefined ? SUIT_SYMBOL[given.s] : (given.k === 1 ? '大王' : '小王')}，${NAMES[t.to]} 还贡 ${rankName(back.r)}${SUIT_SYMBOL[back.s]}；`;
-        } else {
-          to.push(given);
-          gong += `${NAMES[t.from]} 进贡 ${rankName(given.r)}${given.k === undefined ? SUIT_SYMBOL[given.s] : (given.k === 1 ? '大王' : '小王')}；`;
-        }
-      }
-      gong = `🔄 ${gong}`;
-    }
-    // 先手：首局随机；重开时默认头游先出（可传 firstSeat 覆盖）；抗贡时继续由上盘头游先出（职业规则）
-    const first = antiSeat !== undefined ? tributePlan![0].to : (firstSeat !== undefined ? firstSeat : (prevLevel === undefined ? Math.floor(Math.random() * 4) : 0));
-    setGame({
-      hands,
-      level: lv,
-      current: first,
-      lastPlay: null,
-      lastPlayBy: -1,
-      turnStart: first,
-      finished: [],
-      roundPass: [],
-      roundPlays: [],
-      roundEnded: false,
-      roundId: 0,
-      phase: 'playing',
-      winnerTeam: null,
-      resultText: '',
-      gongMessage: gong,
-      aStrikes: keepStrikes,
-      tributePlan: null,
-    });
+    // 先手：首局随机；重开时默认头游先出（可传 firstSeat 覆盖）。
+    // 发牌 + 双下进贡/还贡 + 抗贡（含抗贡后由上盘头游先出）统一交给 room.ts 的 gdNewGame，
+    // 其文案以 playerNames 为名，传入 NAMES 即与旧单机进贡提示逐字一致。
+    const first = firstSeat !== undefined ? firstSeat : (prevLevel === undefined ? Math.floor(Math.random() * 4) : 0);
+    setGame(gdNewGame(lv, NAMES, first, keepStrikes, tributePlan));
     setSelected([]);
     // 发牌动画（1.1s 后结束，期间不响应点牌）+ 发牌音效
     setDealing(true);
@@ -827,6 +754,16 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     && !game.finished.includes(0)
     && game.hands[0].length > 0;
 
+  /**
+   * M2 归一：状态里只存 lastPlay.cards（与联机同构），牌型分析结果按
+   * cards + level 派生。提示 / 选牌校验 / AI 跟牌统一读这一份派生值，
+   * 避免把 PlayInfo 写回状态造成两套状态类型分叉。
+   */
+  const lastPlayInfo = useMemo<PlayInfo | null>(
+    () => (game?.lastPlay ? analyzePlay(game.lastPlay.cards, game.level) : null),
+    [game?.lastPlay, game?.level],
+  );
+
   // 提示：给出一个可出的最小合法牌
   const hint = useCallback((): number[] => {
     if (!game) return [];
@@ -840,9 +777,10 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
       }
       return best ? best.map((c) => c.id) : [];
     }
-    const beat = findSmallestBeat(game.hands[0], prev.info, game.level);
+    if (!lastPlayInfo) return [];
+    const beat = findSmallestBeat(game.hands[0], lastPlayInfo, game.level);
     return beat ? beat.map((c) => c.id) : [];
-  }, [game]);
+  }, [game, lastPlayInfo]);
 
   // 连续点击提示：依次切换所有可压方案（先同型从小到大，再炸弹/同花顺/王炸），不限同类牌型
   const hintBeatsRef = useRef<number[][]>([]);
@@ -855,17 +793,18 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
       if (ids.length) setSelected(ids);
       return;
     }
-    const key = `${game.lastPlayBy}:${game.lastPlay.cards.map((c) => c.id).join(',')}`;
+    if (!lastPlayInfo) return;
+    const key = `${game.lastPlayBy}:${game.lastPlay!.cards.map((c) => c.id).join(',')}`;
     if (hintKeyRef.current !== key) {
       hintKeyRef.current = key;
       hintIdxRef.current = -1;
-      hintBeatsRef.current = allBeats(game.hands[0], game.lastPlay.info, game.level).map((b) => b.map((c) => c.id));
+      hintBeatsRef.current = allBeats(game.hands[0], lastPlayInfo, game.level).map((b) => b.map((c) => c.id));
     }
     const beats = hintBeatsRef.current;
     if (!beats.length) return;
     hintIdxRef.current = (hintIdxRef.current + 1) % beats.length;
     setSelected(beats[hintIdxRef.current]);
-  }, [game, hint]);
+  }, [game, hint, lastPlayInfo]);
 
   // 选中牌 → 即时牌型识别（选牌即给“这是什么牌型 / 能不能压”）
   const myHandCards = game ? game.hands[0] : [];
@@ -877,7 +816,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     () => (game && selectedCards.length > 0 ? analyzePlay(selectedCards, game.level) : null),
     [selectedCards, game?.level],
   );
-  const selBeats = !!selInfo && (!game?.lastPlay || canBeat(game.lastPlay.info, selInfo));
+  const selBeats = !!selInfo && (!game?.lastPlay || (lastPlayInfo ? canBeat(lastPlayInfo, selInfo) : false));
   const canPlay = !!selInfo && selBeats;
   const selText = selectedCards.length === 0
     ? ''
@@ -885,167 +824,30 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
       ? `${describePlay(selInfo)}${selBeats ? '' : ' · 压不过上家'}`
       : `${selectedCards.length} 张 · 不成牌型`;
 
-  // 出牌/不出后推进
-  // 找到下一个未出完（未 finished）的玩家：头游后跳过，避免轮到空手玩家
-  const nextAlive = useCallback((from: number, finished: number[]) => {
-    let s = ((from % 4) + 4) % 4;
-    for (let i = 0; i < 4; i++) {
-      const p = (s + i) % 4;
-      if (!finished.includes(p)) return p;
-    }
-    return s;
-  }, []);
-
-  const commitTurn = useCallback((player: number, play: GCard[] | null) => {
-    setGame((prev) => {
-      if (!prev) return prev;
-      // ========== 入口前置校验：确保 prev 状态本身一致 ==========
-      // 防御：如果传入状态已经不一致（如 current 指向已出完玩家），先修正再处理
-      let changed = false;
-      let vFinished = [...prev.finished];
-      // 1. 手牌为空但不在 finished → 强制加入
-      for (let p = 0; p < 4; p++) {
-        if (prev.hands[p].length === 0 && !vFinished.includes(p)) {
-          vFinished.push(p);
-          changed = true;
-        }
-      }
-      // 2. 手牌不为空但在 finished → 移除
-      const vCleaned = vFinished.filter((p) => prev.hands[p].length === 0);
-      if (vCleaned.length !== vFinished.length) changed = true;
-      // 3. current 指向已出完/无牌玩家 → 推进
-      let vCurrent = prev.current;
-      if (vCleaned.includes(vCurrent) || prev.hands[vCurrent]?.length === 0) {
-        let s = ((vCurrent + 1) % 4 + 4) % 4;
-        for (let i = 0; i < 4; i++) {
-          const p = (s + i) % 4;
-          if (!vCleaned.includes(p) && prev.hands[p].length > 0) { vCurrent = p; changed = true; break; }
-        }
-      }
-      // 4. 游戏已结束 → 直接返回
-      if (prev.phase !== 'playing') return prev;
-      // 用校验后的状态继续
-      const st = changed ? { ...prev, finished: vCleaned, current: vCurrent, turnStart: vCurrent } : prev;
-
-      const hands = st.hands.map((h) => [...h]);
-      const lastPlay = play ? { player, cards: play, info: analyzePlay(play, st.level)! } : null;
-      const roundPass = [...st.roundPass];
-      const finished = [...st.finished];
-      // 出牌时：若上一轮已结束（roundEnded），清除旧 roundPlays 重新开始；否则追加
-      // 记录一律带 roundId：显示层只显示当前轮，双保险杜绝上轮残留
-      const roundPlays = play
-        ? (st.roundEnded ? [{ player, cards: play, roundId: st.roundId }] : [...st.roundPlays, { player, cards: play, roundId: st.roundId }])
-        : st.roundPlays;
-
-      // 安全修正：如果传入的 player 已经出完，直接推进到下一位活人，避免死循环/空转
-      if (finished.includes(player)) {
-        const next = nextAlive(player + 1, finished);
-        return { ...st, current: next, turnStart: next };
-      }
-
+  /**
+   * M2 状态机归一（LocalAdapter 薄层）：删除原 150 行内联 commitTurn reducer，
+   * 回合推进 / 接风 / 结算 / 打 A / 进贡一律由 room.ts 的 gdApplyTurn 决定，
+   * 与联机、服务端完全一致。这里只保留 UI 侧唯一的副作用：牌局逐步记录。
+   */
+  const dispatchTurn = useCallback((player: number, play: GCard[] | null) => {
+    const st = game;
+    if (!st || st.phase !== 'playing') return;
+    // 与旧 commitTurn 的安全分支一致：已出完的座位不产生牌局记录，
+    // 但仍交给 gdApplyTurn 推进到下一位活人（避免死锁）。
+    if (!st.finished.includes(player)) {
       if (play) {
-        hands[player] = hands[player].filter((c) => !play.some((p) => p.id === c.id));
-        // 牌局记录：本手出牌
-        recordRef.current.push({ round: st.roundId, player, action: 'play', type: analyzePlay(play, st.level)?.type, cards: play.map(moveCardText), countAfter: hands[player].length });
-        if (hands[player].length === 0) {
-          finished.push(player);
-          // 双下判定：前两名同队（0↔2、1↔3）→ 对方必为 3、4 名，胜负已定，立即结算
-          const duo = finished.length >= 2 && ((finished[0] ^ 2) === finished[1]);
-          if (finished.length === 4 || duo) {
-            // 本局结束：结算升级
-            const order = [...finished];
-            // 双下且对方未打完：按剩余手牌数推定 3、4 游（多者末游进贡、少者三游）
-            if (duo && finished.length < 4) {
-              const opps = [0, 1, 2, 3].filter((s) => !finished.includes(s));
-              const ranked = [...opps].sort((a, b) => hands[b].length - hands[a].length);
-              order.push(ranked[1], ranked[0]); // 少者=三游(order[2])、多者=末游(order[3])
-            }
-            const myTeam = order[0] === 0 || order[0] === 2;
-            let win: number; let up: number; let txt: string;
-            let tributePlan: { from: number; to: number }[] | null = null;
-            if (myTeam) {
-              if (order[1] === 0 || order[1] === 2) { win = 0; up = 3; txt = '双下！升 3 级'; tributePlan = [{ from: order[3], to: order[0] }, { from: order[2], to: order[1] }]; }
-              else if (order[2] === 0 || order[2] === 2) { win = 0; up = 2; txt = '升 2 级'; }
-              else { win = 0; up = 1; txt = '升 1 级'; }
-            } else {
-              if (order[1] === 1 || order[1] === 3) { win = 1; up = 3; txt = '对方双下，升 3 级'; tributePlan = [{ from: order[3], to: order[0] }, { from: order[2], to: order[1] }]; }
-              else if (order[2] === 1 || order[2] === 3) { win = 1; up = 2; txt = '对方升 2 级'; }
-              else { win = 1; up = 1; txt = '对方升 1 级'; }
-            }
-            let newLevel = st.level + up;
-            let resultText = txt;
-            let winnerTeam: number | null = null;
-            let aStrikes = st.aStrikes || 0;
-            if (st.level === 14) {
-              // 打 A 中：必须双上（己方 1、2 名）才算过 A 获胜
-              if (win === 0 && up >= 3) {
-                winnerTeam = 0; newLevel = 14; aStrikes = 0;
-                resultText = '🏆 双上打过 A！我方获胜！';
-              } else if (win === 1 && up >= 3) {
-                // 对方双上打过 A：我方退回 2 重新打
-                newLevel = 2; aStrikes = 0;
-                resultText = '对方双上打过 A，我方退回 2 重新打';
-              } else {
-                aStrikes += 1;
-                if (aStrikes >= 3) {
-                  newLevel = 2; aStrikes = 0;
-                  resultText = `连续 3 把未过 A，退回 2 重新打`;
-                } else {
-                  newLevel = 14;
-                  resultText = `打 A 未过（第 ${aStrikes} 把，连 3 把不过退回 2）`;
-                }
-              }
-            } else if (newLevel > 14) {
-              // 升超 A：一律停在 14（A）继续打 A 局，不直接判胜（打 A 须双上才赢）
-              newLevel = 14;
-              resultText = win === 0 ? '🚀 打到 A！下一局双上即获胜！' : '对方打到 A，我方须双上才赢';
-            } else if (newLevel === 14) {
-              // 首次升到 A：下一局双上即获胜
-              resultText = win === 0 ? '🚀 打到 A！下一局双上即获胜！' : '对方打到 A，我方须双上才赢';
-            }
-            return {
-              ...st, hands, lastPlay, roundPass: [], roundPlays: [], roundEnded: false, finished,
-              phase: 'over', winnerTeam, resultText,
-              level: newLevel,
-              aStrikes,
-              tributePlan,
-              current: finished[0],
-            };
-          }
-        }
-        // 出牌后推进轮次：跳过头游等已出完玩家
-        const nextSeat = nextAlive(player + 1, finished);
-        return {
-          ...st, hands, lastPlay, lastPlayBy: player, roundPass: [], roundPlays, roundEnded: false, current: nextSeat, turnStart: nextSeat,
-        };
+        const countAfter = st.hands[player].filter((c) => !play.some((p) => p.id === c.id)).length;
+        recordRef.current.push({
+          round: st.roundId, player, action: 'play',
+          type: analyzePlay(play, st.level)?.type,
+          cards: play.map(moveCardText), countAfter,
+        });
       } else {
-        // 不出
-        roundPass.push(player);
-        // 牌局记录：过牌
         recordRef.current.push({ round: st.roundId, player, action: 'pass', countAfter: st.hands[player].length });
-        // 一圈结束：除最后出牌者外，所有未出完玩家都已 pass
-        // （有玩家头游后活人数减少，pass 满 3 可能永远不满足 → 按"活人-1"判定，避免上一轮牌面残留）
-        const aliveNotBy = [0, 1, 2, 3].filter((p) => !finished.includes(p) && p !== st.lastPlayBy);
-        if (roundPass.length >= Math.max(1, aliveNotBy.length)) {
-          // 一圈全过 → 立即清空四家出牌信息，下一轮出牌从零开始
-          // 接风规则：最后出牌者已出完（头游）时，由其对家（队友）接风自由出牌；否则最后出牌者自由出牌
-          let freer: number;
-          if (finished.includes(st.lastPlayBy)) {
-            // 最后出牌者已出完：队友接风；若队友也出完，找下一位活人
-            const partner = st.lastPlayBy ^ 2;
-            freer = finished.includes(partner) ? nextAlive(st.lastPlayBy + 1, finished) : partner;
-          } else {
-            freer = st.lastPlayBy;
-          }
-          // 双重保险：freer 必须是活人
-          if (finished.includes(freer)) freer = nextAlive(freer + 1, finished);
-          return { ...st, hands, roundPass: [], roundPlays: [], roundEnded: true, roundId: st.roundId + 1, current: freer, lastPlay: null, lastPlayBy: freer };
-        }
-        const nextSeat = nextAlive(player + 1, finished);
-        return { ...st, hands, roundPass, roundPlays, current: nextSeat };
       }
-    });
-  }, []);
+    }
+    setGame((prev) => (prev ? gdApplyTurn(prev, player, play) : prev));
+  }, [game]);
 
   // 玩家出牌
   const doPlay = useCallback(() => {
@@ -1059,15 +861,15 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     setSelected([]);
     playGdSfx('play');
     gdVibrate(12);
-    commitTurn(0, selectedCards);
-  }, [isMyTurn, selInfo, selBeats, selectedCards, commitTurn]);
+    dispatchTurn(0, selectedCards);
+  }, [isMyTurn, selInfo, selBeats, selectedCards, dispatchTurn]);
 
   const doPass = useCallback(() => {
     if (!isMyTurn || !game?.lastPlay) return;
     setSelected([]);
     playGdSfx('pass');
-    commitTurn(0, null);
-  }, [game, commitTurn, isMyTurn]);
+    dispatchTurn(0, null);
+  }, [game, dispatchTurn, isMyTurn]);
 
   // 一键理牌：首次点击保存原始顺序快照（供"恢复"还原），再点切换理牌方案
   const doOneKeySort = useCallback(() => {
@@ -1220,14 +1022,14 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
   useEffect(() => {
     if (!game || game.phase !== 'playing' || game.current === 0) return;
     // 防御：任何一对玩家已双下（同队两人出完）却仍 playing（异常态）→ 停止 AI 出牌，
-    // 对手绝不能再出（正常流程 commitTurn 已结算，此处兜底防死循环/残留）
+    // 对手绝不能再出（正常流程 gdApplyTurn 已结算，此处兜底防死循环/残留）
     const fin = game.finished;
     if (fin.length >= 2 && ((fin[0] ^ 2) === fin[1])) return;
     if (timerRef.current) clearTimeout(timerRef.current);
     const p = game.current;
     // 防御：若 current 指向已出完（finished）的座位，直接推进到下一活人，避免死锁
     if (game.finished.includes(p)) {
-      const next = nextAlive(p + 1, game.finished);
+      const next = nextAliveSeat(p + 1, game.finished);
       if (next !== p) {
         setGame((prev) => {
           if (!prev) return prev;
@@ -1253,7 +1055,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
       const avoidSize = ((p + 1) % 4 !== partnerSeat && nextOppCount >= 1 && nextOppCount <= 10) ? nextOppCount : 0;
       const res = aiPlay(
         game.hands[p],
-        prev ? prev.info : null,
+        lastPlayInfo,
         game.level,
         isTeamLast,
         opponentHandCount,
@@ -1267,9 +1069,9 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
         const ranks = new Set(res.play.map(c => c.k !== undefined ? 99 : c.r));
         if (ranks.size === 1 && res.play.length >= 4) bombsUsedRef.current++;
       }
-      commitTurn(p, res.play);
+      dispatchTurn(p, res.play);
     }, 520 + Math.floor(Math.random() * 380));
-  }, [game, commitTurn]);
+  }, [game, dispatchTurn, lastPlayInfo]);
 
   // 对手思考中提示（AI 回合期间）
   useEffect(() => {
