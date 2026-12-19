@@ -3,21 +3,21 @@
 | 项 | 内容 |
 |---|---|
 | Task ID | RELEASE-GD-M2-CLOSEOUT-CHECKLIST（路远行 / release-ops-lead · 游戏发布与运营管理师），主理人游承峰调度 |
-| 日期 | 2026-12-19 |
+| 日期 | 2026-12-19（起草 / 状态同步同日） |
 | 文档性质 | **草案（Draft）· 待用户签收与拍板后生效**：仅做发布范围、补丁说明、上线清单、回滚预案、发布后验证与风险挂账的起草；**不构成发布授权，不执行发布 / 部署，不宣称「M2 归一完成」** |
-| 依据 | `docs/restructure/qa/m2-closeout-gate-review.md` §3 / §4.1 / §4.2 / §4.4 / §5 / §6；`docs/restructure/qa/m2-closeout-playtest.md` §3 / §4.2 / §6；`docs/restructure/qa/CHANGELOG.md` §1 / §2 / §4.5 / §5.1；`docs/restructure/qa/m2c-delivery-report.md` §4；`git log` / `git diff --stat 8d26cce 46b2d47` / 各 merge commit 提交说明的只读核验；`index.html`、`public/manifest.webmanifest`、`package.json`、`.github/workflows/deploy.yml` |
-| git 基线 | **HEAD `46b2d47`**（= `origin/main`，PR #18 合并，2026-12-19 19:56:54 +0800）；`git status --short` 仅有未跟踪的 `docs/restructure/qa/m2-closeout-gate-review.md`（严守真门控复核报告，本任务**未修改**） |
-| 适用范围 | Phase 7 发布管理域：本轮 8 批 PR 的发布范围与版本建议、补丁说明、上线清单、回滚预案、发布后验证、风险与排期引用。**不涉及** A12/G7 双端 harness、G8 策略分层、`src/` 测试钩子、任何发布/部署执行动作 |
-| 当前门控 | **CONCERNS**（`m2-closeout-gate-review.md` §4.1，建议性门控，不阻塞继续开发，**不得对外宣称「M2 归一完成」**）；唯一硬阻塞 **B1 人工 Playtest 签收与用户拍板留痕 MISSING**；发布签字须**单独人工审批** |
-| 交付性质 | 唯一写入仓库的文件为本草案；其余为只读 `git` / 文档核验；未改 `src/`、任何 spec / 配置 / `package.json` / `.gitignore`、其它 docs 文件；未装依赖、未启停 dev server、未执行任何 git 写操作、未调用任何发布 / 部署工具 |
+| 依据 | `docs/restructure/qa/m2-closeout-gate-review.md` §3 / §4.1 / §4.2 / §4.4 / §5 / §6；`docs/restructure/qa/m2-closeout-playtest.md` §3 / §4.2 / §6；`docs/restructure/qa/CHANGELOG.md` §1 / §2.6–§2.10 / §4.5 / §4.6 / §5.0 / §5.1；`docs/restructure/qa/m2c-delivery-report.md` §4；`git log` / `git diff --stat 8d26cce 3ab2e80` / 各 merge 与分支 commit 提交说明的只读核验；`index.html`、`public/manifest.webmanifest`、`package.json`、`.github/workflows/deploy.yml`；`gh run view` / `gh api` / `curl` 只读线上复核 |
+| git 基线 | **HEAD `3ab2e80`**（= `origin/main`，PR #20 合并，2026-12-19 21:16:39 +0800）；本草案与 `m2-closeout-gate-review.md` 均已由 PR #20 入库，同步前 `git status --short` 为空（工作区干净） |
+| 适用范围 | Phase 7 发布管理域：本轮 10 批 PR 的发布范围与版本建议、补丁说明、上线清单、回滚预案、发布后验证、风险与排期引用。**不涉及** A12/G7 双端 harness、G8 策略分层、`src/` 测试钩子、任何发布/部署执行动作 |
+| 当前门控 | **CONCERNS**（`m2-closeout-gate-review.md` §4.1，建议性门控，不阻塞继续开发，**不得对外宣称「M2 归一完成」**）；唯一硬阻塞 **B1 人工 Playtest 签收与用户拍板留痕 MISSING**；发布签字须**单独人工审批**。PR #19 部署审批门与首次手动发布 run 只闭合「受控发布通道」，**不改变门控与 NO-GO 结论** |
+| 交付性质 | 本任务写入仓库的文件为本草案的状态同步与 `docs/restructure/qa/CHANGELOG.md` 的 #16–#20 续写；其余为只读 `git` / `gh` / `curl` 核验；未改 `src/`、任何 spec / 配置 / workflow / `package.json` / `.gitignore`、其它 docs 文件；未装依赖、未启停 dev server、未执行任何 git 写操作、未调用任何发布 / 部署工具（`gh workflow run` 未发起） |
 
 ---
 
 ## 1. 发布范围与版本建议
 
-### 1.1 本轮 8 批 PR 变更摘要
+### 1.1 本轮 10 批 PR 变更摘要
 
-> 口径：`8d26cce..46b2d47`，**16 个 commit**（8 个 merge commit + 8 个分支单 commit），净变更 **43 文件 / 7662+ / 1035-**，当前 `main` 文件树 **209 blob**。分批内容取自各 merge commit 提交说明与 `docs/restructure/qa/CHANGELOG.md` §2；「用户可见」列仅供补丁说明归类，不表示已发布。
+> 口径：`8d26cce..3ab2e80`，**21 个 commit**（10 个 merge commit + 11 个分支 commit，PR #19 含 2 个分支 commit），净变更 **47 文件 / 8158+ / 1043-**，当前 `main` 文件树 **211 blob**。分批内容取自各 merge / 分支 commit 提交说明与 `docs/restructure/qa/CHANGELOG.md` §2；「用户可见」列仅供补丁说明归类，不表示已发布。
 
 | PR | merge commit | 内容摘要 | 用户可见维度 |
 |---|---|---|---|
@@ -29,15 +29,17 @@
 | #16 | `811b43a` | 新增 `docs/restructure/qa/CHANGELOG.md`（远端 `main` 变更日志） | 文档（无玩家可见变化） |
 | #17 | `812bd63` | M2 收口四工作包：`tests/e2e/m2c-interaction.spec.ts`、`tests/e2e/m2c-parity-harness.spec.ts`、coverage 阈值与 43 例真断言、结构化 Playtest 报告 | 测试与文档（无新增玩法） |
 | #18 | `46b2d47` | 根治 AI 出非法牌（双王残局 / 小炸压大炸）2 项 Critical；`src/engine/guandanAI.ts` + `tests/guandan/m2-closeout-critical-regression.spec.ts` | **规则 / AI 正确性** |
+| #19 | `f3b6df8` | `.github/workflows/deploy.yml` 发布审批门（去 `on.push`、仅 `workflow_dispatch`、deploy job fail-closed）+ `public/manifest.webmanifest` 相对路径修复（iOS 主屏 404） | 部署通道 / PWA 修复（无新增玩法） |
+| #20 | `3ab2e80` | 门控复核报告（226 行，CONCERNS）与发布清单草案（241 行，NO-GO）入库 | 文档（无玩家可见变化） |
 
-**质量门现状（引用既有实跑，本草案未重跑）**：`npm run lint` 0、`npm run build` 0、Vitest 10 文件 126 passed、coverage 94.26 / 94.02 / 93.24 / 94.26（阈值 80%）、Playwright 全套 58 passed / 1 skipped；1200 局 Playtest 复采非法动作 **102/102 → 0/0**。详见 `m2-closeout-gate-review.md` §2.5 / §4.1。
+**质量门现状（引用既有实跑，本草案未重跑）**：`npm run lint` 0、`npm run build` 0、Vitest 10 文件 126 passed、coverage 94.26 / 94.02 / 93.24 / 94.26（阈值 80%）、Playwright 全套 58 passed / 1 skipped；1200 局 Playtest 复采非法动作 **102/102 → 0/0**。详见 `m2-closeout-gate-review.md` §2.5 / §4.1 与 `CHANGELOG.md` §5.0。以上数值对应 `46b2d47` 基线，PR #19 / #20 为 workflow 与纯文档改动，**不据此冒充新基线上的质量门复跑**。
 
 ### 1.2 版本建议（建议口径，**不得擅自定版**）
 
 | 项 | 现状 / 建议 |
 |---|---|
 | 当前版本字段 | `package.json` 为 `"version": "1.0.0"`、`"private": true`；`git tag -l` 无 tag，仓库尚无发布标签体系 |
-| 版本口径建议 | 建议把 `46b2d47` 标注为**「M2 收口候选构建 / release candidate」**，用构建号或候选标签（如 `1.0.0+build.46b2d47`、`v1.0.1-rc.1`）标识，避免与既有 `1.0.0` 混淆；正式版本号、是否升 patch / minor、是否打 tag 由**用户拍板** |
+| 版本口径建议 | 建议把当前 HEAD `3ab2e80`（含审批门与 PWA 相对路径修复）标注为**「M2 收口候选构建 / release candidate」**，用构建号或候选标签（如 `1.0.0+build.3ab2e80`、`v1.0.1-rc.1`）标识，避免与既有 `1.0.0` 混淆；原草案以 `46b2d47` 为基线，此处仅为**口径建议同步**，正式版本号、是否升 patch / minor、是否打 tag 由**用户拍板** |
 | 版本与门控关系 | 门控为 CONCERNS 且 B1 MISSING，**不建议**使用「正式版 / GA」口径对外；若按 §4.4 豁免放行，只能使用候选 / 调试口径并明令不得宣称「M2 归一完成」 |
 | 本草案边界 | 只给口径建议，**未修改 `package.json`、未打 tag、未定版**；版本条目须在 CHANGELOG 补齐时一并留痕 |
 
@@ -45,9 +47,9 @@
 
 | 项 | 说明 | 状态 |
 |---|---|---|
-| 既有 CHANGELOG | `docs/restructure/qa/CHANGELOG.md` 覆盖 `8d26cce..d0e225b`（PR #11–#15），36 文件 / 4689+ / 1007-；§5.1 已声明「上线 / 热修 / 回滚等高影响动作未经用户单独审批不得执行」 | 已完成（既有文档） |
-| PR #16 自身 | 即 CHANGELOG 入库，现有文档未自记该批次，属正常 | 已完成（事实登记） |
-| **补记 #17 / #18** | PR #17（9 文件 / 2345+）与 PR #18（2 文件 / 310+ / 19-）**未补入 CHANGELOG**，含 `#17` 的 coverage 阈值、四工作包与 `#18` 的 2 项 Critical 闭环；发布前须补齐并写入版本条目 | **待成员**（须用户授权改文档） |
+| 既有 CHANGELOG | `docs/restructure/qa/CHANGELOG.md` 首版覆盖 `8d26cce..d0e225b`（PR #11–#15），36 文件 / 4689+ / 1007-；§5.1 已声明「上线 / 热修 / 回滚等高影响动作未经用户单独审批不得执行」 | 已完成（既有文档） |
+| **续写 #16–#20** | 本次状态同步已把 CHANGELOG 续写到 `8d26cce..3ab2e80`（10 批 PR / 47 文件 / 8158+ / 1043-），新增 §2.6–§2.10、§4.6 发布审批门与首次手动部署登记、§5.0 引用/实跑诚实性口径；PR #16 为该日志自身入库，#17 / #18 的 coverage 阈值、四工作包与 2 项 Critical 闭环均已补记 | **已完成**（本次纯文档续写） |
+| 版本条目 | CHANGELOG 尚未写入任何发布版本号；**不得擅自定版或打 tag**，须用户拍板后再补 | **待用户**（定版）/ **待成员**（定版后回填） |
 | 补丁说明取材 | 本草案 §2 依据 CHANGELOG §2 分批摘要 + 各 merge / 分支 commit 说明 + 门控报告 §2 归纳，**不新增未实装功能描述** | 已完成（本草案） |
 
 ---
@@ -98,7 +100,7 @@
 | 3.1-5 | **Phase 7 门 1：本发布清单草案**交付并评审；草案签收生效仍须用户拍板 | **已完成**（起草）/ **待用户**（生效） | 本文件；`docs/restructure/qa/m2-closeout-release-checklist.md` |
 | 3.1-6 | **Phase 7 门 2：严守真最终 QA 签字**（区别于已交付的门控复核报告） | **待成员** | `m2-closeout-gate-review.md` §4.1 为建议性判定，非最终 QA 签字；不冒充 |
 | 3.1-7 | 门控口径如实登记：CONCERNS、不得宣称「M2 归一完成」、调试预览 ≠ 正式上线 | **已完成** | 本草案文档头 / §3.4 / §7 |
-| 3.1-8 | CHANGELOG 补记 PR #17 / #18 与版本条目，形成可核对的发布变更日志 | **待成员** | §1.3；须用户授权改文档 |
+| 3.1-8 | CHANGELOG 补记 PR #16–#20，形成可核对的发布变更日志；**版本条目仍待用户定版后回填** | **已完成**（#16–#20 续写）/ **待用户**（版本定版） | §1.3；`CHANGELOG.md` §2.6–§2.10 / §4.6 / §5.0 |
 | 3.1-9 | 版本号 / 标签定版（建议候选口径，见 §1.2） | **待用户** | `package.json` 仍为 `1.0.0`，无 tag |
 
 ### 3.2 构建与验证命令（发布前复核口径）
@@ -114,14 +116,14 @@
 | 3.2-5 | `npx playwright test tests/guandan/m1-layout.spec.ts tests/e2e/m2c-interaction.spec.ts tests/e2e/m2c-parity-harness.spec.ts --reporter=line` | 58 passed / 1 skipped (4.3m)，EXIT=0；1 skipped 为 `m2c-parity-harness.spec.ts:363` 显式 `[INCOMPLETE]`，非掩盖失败 | 已完成（既有实跑） |
 | 3.2-6 | flaky 入口 20s 等待处置：CI 独立套件、无并行负载运行；失败按 §6 第 5 条以 `--workers=1` / `--grep` 隔离复跑定位 | 3 轮 41/41 ×3（123 passed）、历史两例隔离 2/2 | **待成员**：CI 隔离运行约定与隔离复跑 SOP（§6 P1） |
 | 3.2-7 | `dist/` 残留 50+ 文件确认 / `vitest.config.ts.timestamp-*` 排除确认 | 已有 3 个瞬态产物，`git status --short` 为空（已被 `.gitignore` 忽略） | **待成员**：主理人于 commit / CI 前确认，QA 不自行删除（§5 R2 / R5） |
-| 3.2-8 | 发布构建产物须重新生成并校验与 `46b2d47` 一致，留构建号与校验记录 | 调试预览基于 `46b2d47` 的 `dist/` | **待成员**（须在发布签字后进行，本草案不执行） |
+| 3.2-8 | 发布构建产物须重新生成并校验与当前 HEAD `3ab2e80` 一致，留构建号与校验记录 | 调试预览基于 `46b2d47` 的 `dist/`；首次手动发布 run `50492012455` 的 `head_sha=3ab2e80`、`build` 26s / `deploy` 10s success（**通道验证，不是质量门复跑，也不是发布签字**） | **待成员**（须在发布签字后进行，本草案不执行） |
 
 ### 3.3 PWA / 三端（Web / PWA / Electron）注意事项
 
 | # | 端 / 项 | 注意事项 | 状态 |
 |---|---|---|---|
-| 3.3-1 | Web / CI 部署 | `.github/workflows/deploy.yml` 在 `push` 到 `main` / `master` 或 `workflow_dispatch` 时自动 `npm ci` + `npm run build` 并部署 GitHub Pages。**任何 main 变更（含回滚 revert）都会触发部署**，属高影响动作，须纳入发布与回滚审批口径 | **待用户**：确认目标站点、部署触发口径与是否允许自动部署；本草案不触发 |
-| 3.3-2 | PWA | `public/manifest.webmanifest`：`display: standalone`、`orientation: any`、`start_url: /`、192/512 图标；`index.html` 有 `apple-mobile-web-app-capable`、`apple-mobile-web-app-status-bar-style=black-translucent`、`viewport-fit=cover`、`theme-color` 与 no-cache 头；`index.html` 的 `CHESSKIDS_DESKTOP_STRIP_*` 段在桌面构建中会被整段移除（改本地打包 `three`） | **待成员**：发布前核对 manifest / 图标 / 缓存头与 `dist/` 产物一致；真机验证见 §5 |
+| 3.3-1 | Web / CI 部署 | `.github/workflows/deploy.yml` 已由 PR #19 `598d56b` **去掉 `on.push`、仅留 `workflow_dispatch` 作为唯一受控发布通道**，`deploy` job 加 fail-closed `if: github.event_name == 'workflow_dispatch'`；此后**任何 `main` / `master` 变更（含回滚 revert）不再自动部署**，发布必须手动 `gh workflow run deploy.yml --ref main`（SOP 与「不要恢复 `on.push`」维护约束见 workflow 文件头注释；`github-pages` environment 的 `deployment_branch_policy` 为第二道防线）。首次实机手动发布 run `50492012455`：`event=workflow_dispatch`、`head_sha=3ab2e80`、`conclusion=success`。**发布签字须单独人工审批**：dispatch 是受控且留痕的通道，不替代签字、不替代 §4.4 豁免留痕、不构成发布授权；审批门落地不改变 NO-GO 结论 | **已完成**（审批门与首次 run）/ **待用户**：确认目标站点、部署触发口径、发布签字；本草案不触发部署 |
+| 3.3-2 | PWA | `public/manifest.webmanifest` 已由 PR #19 `cf43b82` 把 `start_url` / `scope` / 4 个 `icons` 从绝对路径 `/` 改为相对 `./`（根因：GitHub Pages 项目站点在 `/chesskids-app/` 子路径，iOS「添加到主屏幕」后解析到域名根 404；Vite `base='./'` 只重写 `index.html` 资源引用、原样复制 `public/`，形成双轨错位）；仍为 `display: standalone`、`orientation: any`；`index.html` 有 `apple-mobile-web-app-capable`、`apple-mobile-web-app-status-bar-style=black-translucent`、`viewport-fit=cover`、`theme-color` 与 no-cache 头，`CHESSKIDS_DESKTOP_STRIP_*` 段在桌面构建中会被整段移除（改本地打包 `three`）。线上复核：项目路径 200、线上 manifest `start_url`/`scope`=`./`、图标 200、域名根 404（预期现象） | **已完成**（修复 + 线上复核：引用 PR #19 与 run 记录，本轮 `curl` 只读核验）/ **待成员**：发布前核对 manifest / 图标 / 缓存头与 `dist/` 产物一致 / **待用户**：真机 standalone 签收见 §5-1 |
 | 3.3-3 | Electron（桌面） | `package.json` 提供 `desktop:build` / `desktop:smoke` / `desktop:package[:win|:mac|:linux]`；三端矩阵（Electron / iPad 真机 / WebKit）、弱网 / 微信内核、`desktop:smoke` 属门控 §6 **P2 长期「待验证」，不并入 M2 收口门控** | **待成员**（长期挂账，不作本轮发布前置） |
 | 3.3-4 | 三端一致性口径 | 本轮 9 视口几何护栏与 58 passed 覆盖浏览器层，**不代表 PWA standalone / Electron / iPad 真机已验证**；补丁说明不得据此宣称「三端已适配」 | 已完成（如实标注）/ **待成员**（补证） |
 
@@ -131,8 +133,9 @@
 |---|---|---|
 | 调试预览链接 | `https://guandan-debug-preview.app.workbuddy.host/?sharecode=MZJBE4YYCF`，基于 `46b2d47` 的 `dist/` 构建产物，用途为**调试 / 验收预览** | 已完成（已发布，事实登记） |
 | **不等于正式上线** | 该链接**不是正式发布链接、不代表正式上线、不构成发布授权**；不得在社区 / 对外沟通中称为「正式版」「上线」 | 已完成（如实标注）/ **待用户**（对外口径审批） |
+| 审批门首次手动发布 run | `50492012455`（`event=workflow_dispatch`、`head_sha=3ab2e80`、`conclusion=success`）使 GitHub Pages 项目站点 `https://hiwebtop2026.github.io/chesskids-app/` 可用并线上复核 200；**该次运行属部署审批门的实机 / 通道验证，不是经用户发布签字的正式上线**，不得据此宣称上线或改判 NO-GO | **已完成**（事实登记，只读核验）/ **待用户**（发布签字） |
 | 正式链接 | 当前**无经审批的正式发布链接**；本草案不生成、不发布、不调用任何部署工具；正式链接的确定与发布须用户在发布签字中单独批准 | **待用户** |
-| 预览与门控关系 | 调试预览可用不影响门控 CONCERNS 判定，不能替代 B1 签收、§4.4 豁免留痕与 Phase 7 两道门 | 已完成（如实标注） |
+| 预览与门控关系 | 调试预览可用、审批门 run 成功均不影响门控 CONCERNS 判定，不能替代 B1 签收、§4.4 豁免留痕与 Phase 7 两道门 | 已完成（如实标注） |
 
 ---
 
@@ -142,32 +145,34 @@
 
 | 项 | 内容 |
 |---|---|
-| 远端 `main` | `46b2d47` = `origin/main` = 本地 HEAD；`git status --short` 仅有未跟踪的 `docs/restructure/qa/m2-closeout-gate-review.md`，工作区无已跟踪改动 |
-| 区间 | `8d26cce`（grafted 浅克隆边界 / PR #5 merge）..`46b2d47`，16 commit、8 个 merge commit、43 文件净变更 |
-| 部署联动 | `.github/workflows/deploy.yml` 在 `push` 到 `main` 时自动部署 GitHub Pages；**回滚 commit 推到 main 同样会触发部署**，回滚前后均须把 CI 行为纳入审批与审计 |
-| 无 tag / 无版本标签 | `git tag -l` 为空，回滚锚点只能以 merge commit 与基线 `8d26cce` 表达 |
+| 远端 `main` | `3ab2e80` = `origin/main` = 本地 HEAD；本草案与门控复核报告已由 PR #20 入库，同步前 `git status --short` 为空 |
+| 区间 | `8d26cce`（grafted 浅克隆边界 / PR #5 merge）..`3ab2e80`，21 commit、10 个 merge commit、47 文件净变更 |
+| 部署联动 | 审批门落地后 `.github/workflows/deploy.yml` 仅 `workflow_dispatch`：回滚 commit 推到 `main` **不会**自动部署；如需重新部署仍须手动 dispatch，且**发布签字须单独人工审批**。回滚前后仍须把 CI 行为纳入审批与审计（§3.3-1 / `CHANGELOG.md` §4.6） |
+| 无 tag / 无版本标签 | `git tag -l` 为空，回滚锚点只能以 merge commit 与基线 `8d26cce` 表达；未定版、未打 tag |
 
 ### 4.2 可回滚的 merge commit 顺序（**逆序，由新到旧**）
 
-> 回滚须**从最新往回逐个**处理，不得跳序；每一步均须用户单独审批回滚深度（例如仅回滚 #18，或整批回到 `8d26cce`）。**建议方式**：`git revert -m 1 <merge commit>` 生成 revert commit 并经 PR 评审合入，保留完整审计轨迹。
+> 回滚须**从最新往回逐个**处理，不得跳序；每一步均须用户单独审批回滚深度（例如仅回滚 #20，或整批回到 `8d26cce`）。**建议方式**：`git revert -m 1 <merge commit>` 生成 revert commit 并经 PR 评审合入，保留完整审计轨迹。
 
 | 步 | merge commit | PR | 内容 | 回滚影响面 |
 |---|---|---|---|---|
-| 1 | `46b2d47` | #18 | AI 出非法牌根治 | 回滚将**重新引入 2 项 Critical**（1200 局 102 次非法动作），仅在紧急止损时考虑，须先批准替代热修方案 |
-| 2 | `812bd63` | #17 | M2 收口四工作包 | 删除组件交互 spec / 双端 harness / coverage 阈值 / Playtest 报告，质量门证据链回退 |
-| 3 | `811b43a` | #16 | CHANGELOG 入库 | 移除变更日志文档 |
-| 4 | `d0e225b` | #15 | HANDOFF 归档 | 归档失效标注回退，须注意旧路径状态 |
-| 5 | `a61ef61` | #14 | 横屏理牌根治 + iOS 全屏引导 | **用户可见体验回退**（横屏手牌坞 / standalone 引导） |
-| 6 | `647de4f` | #13 | M2C 三项归一 + 理牌居中 | 规则 / AI / 提示口径回退，跨端一致性受损 |
-| 7 | `7d0b631` | #12 | M2B 状态机归一 | 单机回合引擎回到 `commitTurn` 双轨 |
-| 8 | `7da32a6` | #11 | M1 七项体验 + M2a 引擎根因 | 体验与结算语义大幅回退 |
+| 1 | `3ab2e80` | #20 | 门控复核与发布清单草案入库 | 移除两份发布证据文档；不影响运行时，但发布证据链回退 |
+| 2 | `f3b6df8` | #19 | 部署审批门 + PWA 相对路径修复 | **高影响**：将恢复 `on.push` 自动部署（绕过发布签字）并重新引入 iOS 主屏 404；原则上优先热修保留审批门，回滚须用户单独批准 |
+| 3 | `46b2d47` | #18 | AI 出非法牌根治 | 回滚将**重新引入 2 项 Critical**（1200 局 102 次非法动作），仅在紧急止损时考虑，须先批准替代热修方案 |
+| 4 | `812bd63` | #17 | M2 收口四工作包 | 删除组件交互 spec / 双端 harness / coverage 阈值 / Playtest 报告，质量门证据链回退 |
+| 5 | `811b43a` | #16 | CHANGELOG 入库 | 移除变更日志文档（含本文引用的统计与审批门登记） |
+| 6 | `d0e225b` | #15 | HANDOFF 归档 | 归档失效标注回退，须注意旧路径状态 |
+| 7 | `a61ef61` | #14 | 横屏理牌根治 + iOS 全屏引导 | **用户可见体验回退**（横屏手牌坞 / standalone 引导） |
+| 8 | `647de4f` | #13 | M2C 三项归一 + 理牌居中 | 规则 / AI / 提示口径回退，跨端一致性受损 |
+| 9 | `7d0b631` | #12 | M2B 状态机归一 | 单机回合引擎回到 `commitTurn` 双轨 |
+| 10 | `7da32a6` | #11 | M1 七项体验 + M2a 引擎根因 | 体验与结算语义大幅回退 |
 | 基线 | `8d26cce` | (PR #5) | grafted 浅克隆边界 | 整批回滚的终点；其父历史本地不可见 |
 
 ### 4.3 触发条件、审批与审计
 
 | 项 | 内容 |
 |---|---|
-| 触发条件 | ① 发布后发现 Critical / 规则一致性回归（如 AI 非法牌复现、结算错座 / 卡死）；② iOS standalone / 横屏全屏入口不可用导致主路径不可用；③ 构建产物与 `46b2d47` 不一致或自动部署误发；④ 调试预览被误当正式链接扩散；⑤ 玩家反馈集中在某一批 PR 且无快速热修方案 |
+| 触发条件 | ① 发布后发现 Critical / 规则一致性回归（如 AI 非法牌复现、结算错座 / 卡死）；② iOS standalone / 横屏全屏入口不可用导致主路径不可用（含 `cf43b82` 相对路径修复失效导致主屏 404 复现）；③ 构建产物与 `3ab2e80` 不一致、审批门被绕过或误 dispatch；④ 调试预览 / 审批门首次 run 被误当正式上线扩散；⑤ 玩家反馈集中在某一批 PR 且无快速热修方案 |
 | 处置顺序 | 先止损（下线 / 切换预览口径）→ 定位到具体 merge commit → **用户单独批准回滚深度与方式** → 按 §4.2 逆序 `git revert -m 1` 并经 PR 评审 → 重跑 §3.2 全量质量门 → 回填审计与社区沟通 |
 | 审批要求 | **回滚属高影响动作，须用户单独批准**；主理人 / 成员不得自行执行；热修走简化流程但**保留完整审计与回滚预案**；字符串 / 文案冻结后除热修不得再改（本轮 6 处结算文案 golden 不得回滚式改写） |
 | **禁止事项** | **不得 `git reset --hard` / `git push --force` / 改写远端 `main` 历史 / 删文件**；不得用改 spec、`retries`、`test.skip`、放宽断言凑绿；不得绕过 PR 评审；本草案**未执行**任何回滚、git 写操作或部署调用 |
@@ -177,16 +182,17 @@
 
 ## 5. 发布后验证项
 
-> 以下均为**发布签字与正式发布之后**的验证与观测口径；本草案不执行。状态统一为待用户 / 待成员，避免把既有自动化代理证据冒充真机验证。
+> 以下均为**发布签字与正式发布之后**的验证与观测口径；本草案不执行。状态以 `待用户` / `待成员` 为主；仅对已有可核对证据的部署通道 / 线上复核项标 `已完成（事实登记）`，**不把线上 HTTP 200 或自动化代理证据冒充真机验证，也不冒充质量门复跑**。
 
 | # | 验证项 | 口径与命令 / 操作 | 状态 |
 |---|---|---|---|
-| 5-1 | **真机 iOS 横屏 / standalone** | iPhone Safari 与「添加到主屏幕」启动两种路径；验证 `apple-mobile-web-app-status-bar-style=black-translucent` 状态栏、`viewport-fit=cover` 安全区让位、`StandaloneGuide` 一次性引导、菜单「全屏游玩」入口、`webkit` Fullscreen 兜底；横屏与竖屏各走一局 | **待用户**（真人真机）/ **待成员**（记录留痕） |
+| 5-1 | **真机 iOS 横屏 / standalone** | iPhone Safari 与「添加到主屏幕」启动两种路径；验证 `apple-mobile-web-app-status-bar-style=black-translucent` 状态栏、`viewport-fit=cover` 安全区让位、`StandaloneGuide` 一次性引导、菜单「全屏游玩」入口、`webkit` Fullscreen 兜底；横屏与竖屏各走一局；**重点复核 `cf43b82` 相对路径修复后主屏启动不再落到域名根 404**（`start_url`/`scope`=`./` 已线上复核 200，但真机「添加到主屏幕」仍须真人签收） | **待用户**（真人真机）/ **待成员**（记录留痕） |
 | 5-2 | **横屏一键理牌** | 在 `812×375` 等横屏视口点一键理牌：手牌坞不被撑出屏幕、操作区与跟牌提示可见、分组居中零重叠；`320×568` 允许横向滚动且开头不被裁；对照 `m1-layout.spec.ts` 9 视口几何护栏 | **待成员**（真机复核）/ **待用户**（体验签收） |
 | 5-3 | **`?popup=gd-ai` / `?popup=gd-online` 入口** | 两入口 HTTP 200（`m2-closeout-playtest.md` §3 L4-1 已有证据）+ **真机 UI 实际进入对局**并各完成至少 1 局 27 张；注明实际生效 difficulty 来源（当前 auto 自适应，GDD §2.3 ⑥ 无手动切换入口） | **待用户**（真人试玩，与 B1 签收同批） |
-| 5-4 | **质量门复核** | 按 §3.2canonical 命令复跑 lint / build / `npx vitest run` / `--coverage` / Playwright 全套与四组红线；flaky 采用 CI 隔离运行，失败按 `m2c-acceptance-checklist.md` §6 第 5 条 `--workers=1` / `--grep` 隔离复跑定位，**不接受** `retries` / `test.skip` / 放宽断言 / 改 spec 凑绿 | **待成员**（严守真 / 工程侧） |
+| 5-4 | **质量门复核** | 按 §3.2 canonical 命令复跑 lint / build / `npx vitest run` / `--coverage` / Playwright 全套与四组红线；flaky 采用 CI 隔离运行，失败按 `m2c-acceptance-checklist.md` §6 第 5 条 `--workers=1` / `--grep` 隔离复跑定位，**不接受** `retries` / `test.skip` / 放宽断言 / 改 spec 凑绿。首次手动发布 run `50492012455` 的 `build` job success 只证明 CI 构建通道可用，**不替代本行质量门复跑** | **待成员**（严守真 / 工程侧） |
 | 5-5 | **监控 / 反馈收集口径** | 仓库内未见可引用的发布后监控 / 遥测 / 崩溃上报接入（只读核验 `src/` / `server/` / `desktop/` / `package.json` 无相关依赖或配置），故**不虚构已接入能力**；建议先建立反馈渠道与 Bug 编号规则：逐条记录现象、复现步骤、设备 / 视口、严重度，勿与已闭环的 `BUG-GD-M2-CLOSEOUT-001/002` 混淆（门控 §3.2 第 6 行） | **待用户**（渠道与口径审批）/ **待成员**（登记与归集） |
 | 5-6 | **社区沟通口径** | 补丁说明按 §2 使用玩家语言；仅称「体验修复与 AI 规则正确性修复」，**不得宣称「M2 归一完成」**、不得称正式版 / 上线，不得虚构功能；危机沟通、热修公告与回滚说明须用户单独审批 | **待用户** |
+| 5-7 | **部署审批门与线上复核** | 只读核验：`.github/workflows/deploy.yml` 仅 `workflow_dispatch` + deploy job fail-closed `if`；`gh run view 50492012455` / `gh api` 得 `event=workflow_dispatch`、`head_sha=3ab2e80`、`conclusion=success`（`build` 26s / `deploy` 10s）；`curl` 项目路径 200、线上 manifest `start_url`/`scope`=`./`、3 个图标目标 200、域名根 404（预期）。**该 run 属通道验证，不替代发布签字、B1 签收或质量门复跑**；已登记 Node.js 20 弃用告警，不改 workflow | **已完成**（事实登记 / 只读核验）/ **待用户**（发布签字单独审批） |
 
 ---
 
@@ -197,16 +203,18 @@
 | # | 风险 / 发现 | 状态 | 缓解 / 处置 |
 |---|---|---|---|
 | D-R1 | **门控 CONCERNS、B1 唯一硬阻塞 MISSING**：人工签收与用户拍板留痕未完成，发布签字未单独审批 | 未闭环（NO-GO） | §3.1 全部标 `待用户`；不得因为质量门全绿或调试预览可用而放行；不宣称「M2 归一完成」 |
-| D-R2 | **调试预览链接被误认为正式上线** | 已登记 | §3.4 明确口径；对外文案经用户审批；正式链接当前不存在 |
-| D-R3 | **`.github/workflows/deploy.yml` 在 push `main` 时自动部署 GitHub Pages**；回滚 / 任何 main 变更同样触发 | 环境事实、审批缺口 | §3.3-1 / §4.1 纳入审批与审计；本草案不触发部署；发布前确认目标站点与触发口径 |
-| D-R4 | **CHANGELOG 未补 PR #17 / #18**、无 tag、`package.json` 仍 `1.0.0` | 待办 | §1.3 / §3.1-8 / §3.1-9；补记版本条目，版本号由用户定版 |
-| D-R5 | **门控复核报告 `m2-closeout-gate-review.md` 为未跟踪文件（未入库）**，发布证据链存在可追溯性缺口 | 已登记 | 由主理人决定入库时点与方式（属 git 写操作，本草案不执行、不修改该文件） |
+| D-R2 | **调试预览链接 / 审批门首次 run 被误认为正式上线**；GitHub Pages 项目站点现可用但属通道验证 | 已登记 | §3.4 明确口径；对外文案经用户审批；**无经审批的正式发布链接**，不改 NO-GO |
+| D-R3 | **发布部署必须受人工审批门约束**：原 `.github/workflows/deploy.yml` 在 push `main` 时自动部署（回滚 / 任何 main 变更同样触发）与 `m2-closeout-gate-review.md` §4.4 的「发布签字须单独人工审批」冲突 | **审批门已落地**（PR #19 `598d56b`）：去 `on.push`、仅 `workflow_dispatch`、deploy job fail-closed；首次 run `50492012455` success；**发布签字仍须单独人工审批**，dispatch 不替代签字、不替代 §4.4 豁免留痕 | §3.3-1 / §4.1 / `CHANGELOG.md` §4.6 纳入审批与审计；本草案不触发部署；发布前确认目标站点与触发口径；维护约束「不要恢复 `on.push`」 |
+| D-R4 | 无 tag、`package.json` 仍 `1.0.0`、CHANGELOG 尚无版本条目；**CHANGELOG 补记 #16–#20 已完成** | 部分闭环 / 待办 | §1.3 / §3.1-8 / §3.1-9；续写已交付，版本条目须用户定版后回填，**不得擅自定版或打 tag** |
+| D-R5 | 门控复核报告 `m2-closeout-gate-review.md` 与本草案**已由 PR #20 入库**（原为未跟踪文件），发布证据链的可追溯性缺口已闭合 | 已完成（入库）/ **待用户**（发布签字） | `d182a57` / PR #20；入库不等于放行，门控仍 CONCERNS |
 | D-R6 | flaky 入口 20s 等待在并行负载下残余抖动（门控 §5 R1） | 环境抖动，脆弱点仍在 | CI 独立套件无并行负载运行；失败按 §6 第 5 条隔离复跑；不接受 retries / skip / 放宽断言 / 改 spec；若频度升高须新授权 |
 | D-R7 | `npm run build` 首次 EXIT=1 属沙箱守卫抖动（门控 §5 R2） | 非代码回归 | 以原命令重跑 EXIT=0 为准；主理人在其上下文复核 canonical 命令；commit / CI 前确认 `dist/` 残留与 `vitest.config.ts.timestamp-*` 排除（R5） |
 | D-R8 | A12/G7 双端快照、G8 四档梯度、C7④⑤ / A11 / 三端矩阵仍 INCOMPLETE（门控 §4.2 B2–B5） | 挂账 | 按 §6.2 排期引用，不擅自改判；补丁说明不写「四档分明」「三端已适配」 |
 | D-R9 | coverage 94% 的分母是 `vitest.config.ts` 锁定的掼蛋引擎 5 文件（门控 §5 R6）；`-t` 命令显示的 `21 skipped` 易被误读（R7）；§2.1 组判 INCOMPLETE（R8） | 口径限制 | 引用时注明分母；不把过滤结果当全量证据；不因 41/41 几何全绿把 M1-4 / M1-5 改判 ADEQUATE |
 | D-R10 | 回滚深度涉及 PR #18 时，会重新引入 2 项 Critical | 回滚风险 | §4.2 步 1 标注影响面；优先热修，回滚须用户单独批准并保留审计 |
 | D-R11 | 无监控 / 遥测接入、无玩家反馈渠道登记 | 待办 | §5-5 只给口径不虚构能力；渠道与编号规则须用户审批 |
+| D-R12 | **PWA 子路径错位导致 iOS「添加到主屏幕」404**（`cf43b82` 已修）；域名根 `hiwebtop2026.github.io/` 仍 404（项目站点无根页面，预期现象）；线上 manifest / 图标 200 **不等于真机 standalone 已验证** | 已修复 + 线上复核，真机待验 | §3.3-2 / §5-1 / §5-7；真机签收仍 `待用户`，不得据此宣称「三端已适配」 |
+| D-R13 | 首次手动发布 run 的 annotations 提示 `actions/*` 仍指向 Node.js 20、被强制运行在 Node.js 24（弃用告警）；run `conclusion=success` | 已登记告警，非失败 | 只登记、不改 workflow / `package.json`；`CHANGELOG.md` §4.6 已备注；如需升级须新授权 |
 
 ### 6.2 挂账排期引用（**原样引用 `m2-closeout-gate-review.md` §6，不擅自改判**）
 
@@ -222,7 +230,7 @@
 | P2 | 三端矩阵（Electron / iPad 真机 / WebKit）、弱网 / 微信内核、`desktop:smoke` | 发布与运营 / 质量负责人 | 长期「待验证」，不并入 M2 收口门控 |
 | P2 | `npm run build` 沙箱守卫复核与 `vitest.config.ts.timestamp-*` 排除确认（R2 / R5） | 主理人 | 下次 commit / CI 前 |
 
-> 上表仅作**引用**，交付判据与责任人、排期一律以 `docs/restructure/qa/m2-closeout-gate-review.md` §6 原文为准；本草案不改判门控、不缩短排期、不把 P1/P2 挂账写成已完成。
+> 上表仅作**引用**，交付判据与责任人、排期一律以 `docs/restructure/qa/m2-closeout-gate-review.md` §6 原文为准；本草案不改判门控、不缩短排期、不把 P1/P2 挂账写成已完成。PR #19 部署审批门与 PR #20 文档入库**不构成对上述 P0/P1/P2 的改判**：P0 人工 Playtest 签收与用户拍板留痕仍 MISSING，发布清单 go/no-go 仍为 NO-GO。
 
 ---
 
@@ -232,10 +240,10 @@
 
 1. 本文为 Phase 7 发布管理域**草案**，**待用户签收与拍板后生效**；当前门控 **CONCERNS**，B1 人工签收 MISSING，**不得对外宣称「M2 归一完成」**。
 2. **发布签字须单独人工审批**；按 CONCERNS 放行继续开发、§4.4 豁免留痕、发布签字、上线、热修、回滚为互不替代的动作，均须用户本人批准。
-3. `https://guandan-debug-preview.app.workbuddy.host/?sharecode=MZJBE4YYCF` 为**调试预览链接，不等于正式上线**；当前无经审批的正式发布链接。
-4. 本任务**未执行**任何发布 / 部署工具调用、`git` 写操作（commit / push / 建 PR / 删文件 / reset / force push）、未装依赖、未启停 dev server、未改 `src/` / spec / 配置 / `package.json` / `.gitignore` / 其它 docs，未修改 `m2-closeout-gate-review.md`；除本文件外无仓库写入，临时核验输出不入库。
-5. 质量门为**建议性门控**；最终放行、版本定版、对外宣称与 go/no-go 判定一律由用户拍板。本草案的 go-live 结论为 **NO-GO（待前置条件闭环）**。
+3. `https://guandan-debug-preview.app.workbuddy.host/?sharecode=MZJBE4YYCF` 为**调试预览链接，不等于正式上线**；首次手动发布 run `50492012455` 使 GitHub Pages 项目站点可用，但属**审批门通道验证**，不是经用户发布签字的正式上线；当前**无经审批的正式发布链接**。
+4. 本任务**未执行**任何发布 / 部署工具调用（含未发起 `gh workflow run`）、`git` 写操作（commit / push / 建 PR / 删文件 / reset / force push）、未装依赖、未启停 dev server、未改 `src/` / spec / 配置 / workflow / `package.json` / `.gitignore` / 其它 docs，未修改 `m2-closeout-gate-review.md`；仓库写入仅限本草案的状态同步与 `CHANGELOG.md` 的 #16–#20 续写，临时核验输出不入库，未定版、未打 tag。
+5. 质量门为**建议性门控**；最终放行、版本定版、对外宣称与 go/no-go 判定一律由用户拍板。**部署审批门与首次手动发布 run 不改变 CONCERNS 判定，本草案的 go-live 结论仍为 NO-GO（待前置条件闭环）**。
 
 ---
 
-*路远行 · 游戏发布与运营管理师 · 游戏开发工作室 · RELEASE-GD-M2-CLOSEOUT-CHECKLIST；草案基于 `46b2d47` 只读 git 与文档核验起草，门控 CONCERNS、B1 签收未完成、发布签字须单独人工审批，调试预览链接不等于正式上线。本草案不构成发布授权、不执行发布。*
+*路远行 · 游戏发布与运营管理师 · 游戏开发工作室 · RELEASE-GD-M2-CLOSEOUT-CHECKLIST；草案基于 `46b2d47` 起草、同步到 `3ab2e80`（只读 `git` / `gh` / `curl` 核验），门控 CONCERNS、B1 签收未完成、发布签字须单独人工审批、go/no-go = NO-GO，调试预览链接与审批门首次 run 均不等于正式上线。本草案不构成发布授权、不执行发布。*
