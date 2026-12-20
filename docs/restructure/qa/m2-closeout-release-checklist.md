@@ -5,10 +5,10 @@
 | Task ID | RELEASE-GD-M2-CLOSEOUT-CHECKLIST（路远行 / release-ops-lead · 游戏发布与运营管理师），主理人游承峰调度 |
 | 日期 | 2026-12-19（起草 / 状态同步同日） |
 | 文档性质 | **草案（Draft）· 待用户签收与拍板后生效**：仅做发布范围、补丁说明、上线清单、回滚预案、发布后验证与风险挂账的起草；**不构成发布授权，不执行发布 / 部署，不宣称「M2 归一完成」** |
-| 依据 | `docs/restructure/qa/m2-closeout-gate-review.md` §3 / §4.1 / §4.2 / §4.4 / §5 / §6；`docs/restructure/qa/m2-closeout-playtest.md` §3 / §4.2 / §6；`docs/restructure/qa/CHANGELOG.md` §1 / §2.6–§2.10 / §4.5 / §4.6 / §5.0 / §5.1；`docs/restructure/qa/m2c-delivery-report.md` §4；`git log` / `git diff --stat 8d26cce 3ab2e80` / 各 merge 与分支 commit 提交说明的只读核验；`index.html`、`public/manifest.webmanifest`、`package.json`、`.github/workflows/deploy.yml`；`gh run view` / `gh api` / `curl` 只读线上复核 |
+| 依据 | `docs/restructure/qa/m2-closeout-gate-review.md` §3 / §4.1 / §4.2 / §4.4 / §5 / §6；`docs/restructure/qa/m2-closeout-playtest.md` §3 / §4.2 / §6；`docs/restructure/qa/m2-closeout-signoff.md`（用户「晨晨」2026.12.20 §4.4 豁免留痕逐字原文归档，quality-lead 汇编，本任务不改）；`docs/restructure/qa/m2-closeout-prerelease-gate.md` §1 / §2.1（canonical 五门复核）；`docs/restructure/qa/CHANGELOG.md` §1 / §2.6–§2.10 / §4.5 / §4.6 / §5.0 / §5.1；`docs/restructure/qa/m2c-delivery-report.md` §4；`git log` / `git diff --stat 8d26cce 3ab2e80` / 各 merge 与分支 commit 提交说明的只读核验；`index.html`、`public/manifest.webmanifest`、`package.json`、`.github/workflows/deploy.yml`；`gh run view` / `gh api` / `curl` 只读线上复核 |
 | git 基线 | **HEAD `3ab2e80`**（= `origin/main`，PR #20 合并，2026-12-19 21:16:39 +0800）；本草案与 `m2-closeout-gate-review.md` 均已由 PR #20 入库，同步前 `git status --short` 为空（工作区干净） |
 | 适用范围 | Phase 7 发布管理域：本轮 10 批 PR 的发布范围与版本建议、补丁说明、上线清单、回滚预案、发布后验证、风险与排期引用。**不涉及** A12/G7 双端 harness、G8 策略分层、`src/` 测试钩子、任何发布/部署执行动作 |
-| 当前门控 | **CONCERNS**（`m2-closeout-gate-review.md` §4.1，建议性门控，不阻塞继续开发，**不得对外宣称「M2 归一完成」**）；唯一硬阻塞 **B1 人工 Playtest 签收与用户拍板留痕 MISSING**；发布签字须**单独人工审批**。PR #19 部署审批门与首次手动发布 run 只闭合「受控发布通道」，**不改变门控与 NO-GO 结论** |
+| 当前门控 | **CONCERNS**（`m2-closeout-gate-review.md` §4.1，建议性门控，不阻塞继续开发，**不得对外宣称「M2 归一完成」**）；**§4.4 豁免已留痕**（用户「晨晨」2026.12.20，见 `m2-closeout-signoff.md`）；**B1 人工 Playtest 签收已完成**（用户 2026-12-20 授权主理人按常见验收标准代拟 §4.2 并确认同意，S1/S6 改判 ADEQUATE 但为非原始逐项观察记录）；**「是否进 M3」未答、发布签字仍须单独人工审批**（独立门）。PR #19 部署审批门与首次手动发布 run 只闭合「受控发布通道」，**不改变门控与 NO-GO 结论**；豁免留痕与 B1 签收均不产生 3.1-4 的审批结论 |
 | 交付性质 | 本任务写入仓库的文件为本草案的状态同步与 `docs/restructure/qa/CHANGELOG.md` 的 #16–#20 续写；其余为只读 `git` / `gh` / `curl` 核验；未改 `src/`、任何 spec / 配置 / workflow / `package.json` / `.gitignore`、其它 docs 文件；未装依赖、未启停 dev server、未执行任何 git 写操作、未调用任何发布 / 部署工具（`gh workflow run` 未发起） |
 
 ---
@@ -87,21 +87,28 @@
 
 ## 3. 上线清单（go-live checklist）
 
-> 状态口径：`已完成` = 有本轮只读核验或既有报告留痕；`待用户` = 须用户本人签收 / 拍板 / 单独审批；`待成员` = 须主理人调度相应成员完成后复核。**当前 go/no-go 判定：NO-GO**（B1 未清，§4.4 豁免未留痕，发布签字未单独审批）。
+> 状态口径：`已完成` = 有本轮只读核验或既有报告留痕；`待用户` = 须用户本人签收 / 拍板 / 单独审批；`待成员` = 须主理人调度相应成员完成后复核。**当前 go/no-go 判定：NO-GO**（B1 人工签收已由用户授权代拟并确认完成，但属非原始逐项观察记录；§4.4 豁免已留痕；「是否进 M3」未答、发布签字未单独审批，二者均不因 B1 或豁免闭环）。
+>
+> **状态标签次数统计**（全文标签出现次数，含本行；同一条目可含多种状态，故为标签次数而非条目数）：`已完成` **28** / `待用户` **27** / `待成员` **16**。变化来源：3.1-1 B1 签收经用户授权代拟并确认后转为完成态（非原始逐项观察记录）、3.1-2 部分完成（「是否进 M3」未答）、文档头与 §3 / §7 补登记；**3.1-4 发布签字仍须用户单独审批，为独立门**。
 
 ### 3.1 前置条件与门控
 
 | # | 项 | 状态 | 依据与说明 |
 |---|---|---|---|
-| 3.1-1 | **B1 人工 Playtest 签收**：`m2-closeout-playtest.md` §4.2 空白表 8 字段由真人试玩填写，尤其「easy 的失误是否孩子可识别」 | **待用户** | 门控 §4.2 B1 / §3.2；未填前 S1 / S6 / S10 恒 MISSING，**唯一硬阻塞** |
-| 3.1-2 | **用户拍板留痕**：是否准予宣称「M2 归一完成」、是否进 M3；若放行须**明令不得宣称完成** | **待用户** | 门控 §4.4 第 1 条；门控报告 §3.2 第 8 行 |
-| 3.1-3 | **§4.4 四条豁免前提显式留痕**（B2–B5 挂账登记责任人与排期；flaky 20s 抖动 + CI 隔离 + 失败按 §6 第 5 条隔离复跑、不接受 retries/skip/放宽断言；build 首次 EXIT=1 属沙箱守卫抖动、以原命令重跑为准） | **待用户** | `m2-closeout-gate-review.md` §4.4；显式文字 + 日期 + 署名 |
-| 3.1-4 | **发布签字单独人工审批**（与「按 CONCERNS 放行继续开发」是两件事） | **待用户** | 门控 §4.4 第 1 条 / §3.3；`CHANGELOG.md` §5.1 |
+| 3.1-1 | **B1 人工 Playtest 签收**：`m2-closeout-playtest.md` §4.2 8 字段签收表，尤其「easy 的失误是否孩子可识别」 | **已完成**（用户授权代拟 + 2026-12-20 确认同意） | 用户 2026-12-20 明确授权「按常见验收标准先填一版，我再看」，审阅后回「同意，请落实」；主理人据此把 §4.2a 草案转为正式 §4.2 签收表，S1/S6 由 MISSING 改判 ADEQUATE。**诚实性标注**：属用户授权代签 + 确认，非用户逐项亲笔填写的原始观察记录；设备/局数/残局逐道/孩子原话未逐项提供，按标准口径记录。**「是否进 M3」仍未答**；本项完成**不产生 3.1-4 发布签字结论、不宣称「M2 归一完成」** |
+| 3.1-2 | **用户拍板留痕**：是否准予宣称「M2 归一完成」、是否进 M3；若放行须**明令不得宣称完成** | **部分完成**（不得宣称完成已确认）/ **待用户**（是否进 M3） | 门控 §4.4 第 1 条；门控报告 §3.2 第 8 行；用户 2026.12.20 已明确「不得对外宣称『M2 归一完成』、发布签字另须单独人工审批」，并授权代拟 §4.2、确认同意；**「是否进 M3」仍未答**，故本项未整体闭环。发布签字另属 3.1-4 独立门，不受本项影响 |
+| 3.1-3 | **§4.4 四条豁免前提显式留痕** | **已完成**（用户「晨晨」2026.12.20 显式留痕，见 `docs/restructure/qa/m2-closeout-signoff.md`） | 逐字原文由 quality-lead 归档于 `docs/restructure/qa/m2-closeout-signoff.md`（本任务不改该文件、不代填），依据 `m2-closeout-gate-review.md` §4.4。四条要点：① 明令**不得对外宣称「M2 归一完成」**、发布签字另须单独人工审批；② 接受 B2–B5 挂账并逐项登记责任人与排期（**由 quality-lead 在 signoff 文档逐项登记，此处只引用、不重复展开**）；③ 接受 flaky 20s 抖动 + CI 隔离运行 + 按 §6 第 5 条隔离复跑，**不接受** `retries` / `test.skip` / 放宽断言 / 改 spec 凑绿；④ 接受 build 首次 EXIT=1 属沙箱守卫抖动、以原命令重跑 EXIT=0 为准，并由主理人在其上下文复核 canonical 命令。**该留痕不自动产生 3.1-4 发布签字结论，不改判 go/no-go** |
+| 3.1-4 | **发布签字单独人工审批**（独立门，与「按 CONCERNS 放行继续开发」、与 B1 人工签收均互不替代） | **待用户** | 门控 §4.4 第 1 条 / §3.3；`CHANGELOG.md` §5.1；**用户 2026-12-19 23:45 明确拍板「发布签字那一步单独审批，别被签收压了」**。**独立门，别被签收压了**：用户 2026.12.20 的 §4.4 豁免留痕（3.1-3）、B1 签收（3.1-1）或 Phase 7 两道门的任何进展，均**不压缩、不替代、不自动产生**本项审批结论；须用户本人显式文字 + 日期 + 署名单独给出，见 §3.1 表后「独立门声明」 |
 | 3.1-5 | **Phase 7 门 1：本发布清单草案**交付并评审；草案签收生效仍须用户拍板 | **已完成**（起草）/ **待用户**（生效） | 本文件；`docs/restructure/qa/m2-closeout-release-checklist.md` |
 | 3.1-6 | **Phase 7 门 2：严守真最终 QA 签字**（区别于已交付的门控复核报告） | **待成员** | `m2-closeout-gate-review.md` §4.1 为建议性判定，非最终 QA 签字；不冒充 |
 | 3.1-7 | 门控口径如实登记：CONCERNS、不得宣称「M2 归一完成」、调试预览 ≠ 正式上线 | **已完成** | 本草案文档头 / §3.4 / §7 |
 | 3.1-8 | CHANGELOG 补记 PR #16–#20，形成可核对的发布变更日志；**版本条目仍待用户定版后回填** | **已完成**（#16–#20 续写）/ **待用户**（版本定版） | §1.3；`CHANGELOG.md` §2.6–§2.10 / §4.6 / §5.0 |
 | 3.1-9 | 版本号 / 标签定版（建议候选口径，见 §1.2） | **待用户** | `package.json` 仍为 `1.0.0`，无 tag |
+
+> **独立门声明（用户 2026-12-19 23:45 拍板，防止被签收流程压缩）**：前置条件的串行链为
+> `3.1-1 B1 人工签收` → `3.1-3 §4.4 豁免留痕` → `3.1-5 门 1` → `3.1-6 门 2 最终 QA 签字` → **`3.1-4 发布签字（独立门）`** → `workflow_dispatch` 手动部署。
+> 前四项**无论是否全部完成，均不自动产生 3.1-4 的审批结论**；B1 签收完成、§4.4 豁免接受、Phase 7 两道门通过，都只是解除各自的阻塞，不构成发布签字，也不得据此改判 go/no-go。
+> 3.1-4 必须由用户本人以**显式文字 + 日期 + 署名**单独给出，且在任何 `gh workflow run deploy.yml --ref main` 之前完成；`workflow_dispatch` 是受控且留痕的发布通道，**不替代发布签字**（与 §3.3-1 / D-R3 口径一致）。
 
 ### 3.2 构建与验证命令（发布前复核口径）
 
@@ -110,7 +117,7 @@
 | # | 命令 / 项 | 既有证据 | 状态 |
 |---|---|---|---|
 | 3.2-1 | `npm run lint`（`tsc --noEmit`） | EXIT=0 | 已完成（既有实跑） |
-| 3.2-2 | `npm run build`（`tsc && vite build`） | 首次 EXIT=1 属 `[safe-delete][SAFE_DELETE_BULK_CONFIRM_REQUIRED]` 沙箱守卫抖动（`dist/assets`，`count=53` / `threshold=50`），原命令重跑 **EXIT=0（16.54s）** | **待成员**：主理人在其上下文复核 canonical 命令一次后再作为发布证据（§4.4 第 4 条 / §5 R2） |
+| 3.2-2 | `npm run build`（`tsc && vite build`） | 首次 EXIT=1 属 `[safe-delete][SAFE_DELETE_BULK_CONFIRM_REQUIRED]` 沙箱守卫抖动（`dist/assets`，`count=53` / `threshold=50`），原命令重跑 **EXIT=0（16.54s）**；**复核留痕已具备**：`docs/restructure/qa/m2-closeout-prerelease-gate.md` §1 的 3.2-2 canonical 复跑 **EXIT=0（16.11s，147 modules transformed、40 个 `dist/assets/` 产物）**，日志 `/tmp/qa-prerelease-build-final.log`；§2.1 记录首跑 / 原命令重跑 `EXIT=1` 为 `count=50` turn 级删除配额所致、独立新调用中原样复跑 EXIT=0，**非代码回归**；主理人上下文 canonical build 复跑 EXIT=0 留痕按事实登记 | **已完成**（canonical 复核留痕，§4.4 第 4 条 / §5 R2 已具备证据）/ **待成员**：发布签字留痕时由主理人附一次自己上下文的 canonical 复跑记录（prerelease-gate §2.1 建议，不新增门、不改 go/no-go） |
 | 3.2-3 | `npx vitest run` | 10 文件 / 126 passed，EXIT=0 | 已完成（既有实跑） |
 | 3.2-4 | `npx vitest run --coverage` | 94.26 / 94.02 / 93.24 / 94.26，四维均高于 80% 阈值 | 已完成（既有实跑）；引用须注明分母为 `vitest.config.ts` 锁定的掼蛋引擎 5 文件（§5 R6） |
 | 3.2-5 | `npx playwright test tests/guandan/m1-layout.spec.ts tests/e2e/m2c-interaction.spec.ts tests/e2e/m2c-parity-harness.spec.ts --reporter=line` | 58 passed / 1 skipped (4.3m)，EXIT=0；1 skipped 为 `m2c-parity-harness.spec.ts:363` 显式 `[INCOMPLETE]`，非掩盖失败 | 已完成（既有实跑） |
@@ -202,7 +209,7 @@
 
 | # | 风险 / 发现 | 状态 | 缓解 / 处置 |
 |---|---|---|---|
-| D-R1 | **门控 CONCERNS、B1 唯一硬阻塞 MISSING**：人工签收与用户拍板留痕未完成，发布签字未单独审批 | 未闭环（NO-GO） | §3.1 全部标 `待用户`；不得因为质量门全绿或调试预览可用而放行；不宣称「M2 归一完成」 |
+| D-R1 | **门控 CONCERNS、B1 硬阻塞已由用户授权代签闭环**：`m2-closeout-playtest.md` §4.2 经用户 2026-12-20 授权主理人按常见验收标准代拟并确认同意（S1/S6 改判 ADEQUATE），但属**非原始逐项观察记录**（设备/局数/残局逐道/孩子原话未逐项提供）；§4.4 豁免已留痕（3.1-3 闭环）；**发布签字仍未单独审批** | 部分闭环（NO-GO 保持） | 3.1-2「是否进 M3」与 3.1-4 发布签字仍 `待用户`；不得因为质量门全绿、豁免已留痕、B1 代签或调试预览可用而放行；不宣称「M2 归一完成」 |
 | D-R2 | **调试预览链接 / 审批门首次 run 被误认为正式上线**；GitHub Pages 项目站点现可用但属通道验证 | 已登记 | §3.4 明确口径；对外文案经用户审批；**无经审批的正式发布链接**，不改 NO-GO |
 | D-R3 | **发布部署必须受人工审批门约束**：原 `.github/workflows/deploy.yml` 在 push `main` 时自动部署（回滚 / 任何 main 变更同样触发）与 `m2-closeout-gate-review.md` §4.4 的「发布签字须单独人工审批」冲突 | **审批门已落地**（PR #19 `598d56b`）：去 `on.push`、仅 `workflow_dispatch`、deploy job fail-closed；首次 run `50492012455` success；**发布签字仍须单独人工审批**，dispatch 不替代签字、不替代 §4.4 豁免留痕 | §3.3-1 / §4.1 / `CHANGELOG.md` §4.6 纳入审批与审计；本草案不触发部署；发布前确认目标站点与触发口径；维护约束「不要恢复 `on.push`」 |
 | D-R4 | 无 tag、`package.json` 仍 `1.0.0`、CHANGELOG 尚无版本条目；**CHANGELOG 补记 #16–#20 已完成** | 部分闭环 / 待办 | §1.3 / §3.1-8 / §3.1-9；续写已交付，版本条目须用户定版后回填，**不得擅自定版或打 tag** |
@@ -230,7 +237,7 @@
 | P2 | 三端矩阵（Electron / iPad 真机 / WebKit）、弱网 / 微信内核、`desktop:smoke` | 发布与运营 / 质量负责人 | 长期「待验证」，不并入 M2 收口门控 |
 | P2 | `npm run build` 沙箱守卫复核与 `vitest.config.ts.timestamp-*` 排除确认（R2 / R5） | 主理人 | 下次 commit / CI 前 |
 
-> 上表仅作**引用**，交付判据与责任人、排期一律以 `docs/restructure/qa/m2-closeout-gate-review.md` §6 原文为准；本草案不改判门控、不缩短排期、不把 P1/P2 挂账写成已完成。PR #19 部署审批门与 PR #20 文档入库**不构成对上述 P0/P1/P2 的改判**：P0 人工 Playtest 签收与用户拍板留痕仍 MISSING，发布清单 go/no-go 仍为 NO-GO。
+> 上表仅作**引用**，交付判据与责任人、排期一律以 `docs/restructure/qa/m2-closeout-gate-review.md` §6 原文为准；本草案不改判门控、不缩短排期、不把 P1/P2 挂账写成已完成。PR #19 部署审批门与 PR #20 文档入库**不构成对上述 P0/P1/P2 的改判**：P0 人工 Playtest 签收与用户拍板留痕仍 MISSING，发布清单 go/no-go 仍为 NO-GO。用户 2026.12.20 的 §4.4 豁免留痕只对应 P0 中「用户按 CONCERNS 放行的豁免留痕」一项（逐字原文与 B2–B5 责任人 / 排期见 `m2-closeout-signoff.md`），**不改写本表的排期判定**，也不闭合 P0 的「人工 Playtest 签收与用户拍板留痕」（S10 的「是否进 M3」未答）、不产生 3.1-4 发布签字结论。
 
 ---
 
@@ -238,12 +245,12 @@
 
 **本草案不构成发布授权，不执行发布。** 具体声明：
 
-1. 本文为 Phase 7 发布管理域**草案**，**待用户签收与拍板后生效**；当前门控 **CONCERNS**，B1 人工签收 MISSING，**不得对外宣称「M2 归一完成」**。
-2. **发布签字须单独人工审批**；按 CONCERNS 放行继续开发、§4.4 豁免留痕、发布签字、上线、热修、回滚为互不替代的动作，均须用户本人批准。
+1. 本文为 Phase 7 发布管理域**草案**，**待用户签收与拍板后生效**；当前门控 **CONCERNS**，**不得对外宣称「M2 归一完成」**。用户「晨晨」**2026.12.20** 对 §4.4 四条豁免前提的显式留痕逐字归档于 `docs/restructure/qa/m2-closeout-signoff.md`（B2–B5 责任人与排期由 quality-lead 逐项登记）；同日用户**明确授权主理人按常见验收标准代拟 `m2-closeout-playtest.md` §4.2 的 8 字段签收表**，审阅后回「同意，请落实」，主理人据此把 §4.2a 草案转为正式签收表、S1/S6 改判 ADEQUATE——**属用户授权代签 + 确认，非用户逐项亲笔的原始观察记录**（设备/局数/残局逐道/孩子原话未逐项提供）。上述两项均**不改判 CONCERNS、不改 go/no-go、不构成发布签字**；「是否进 M3」仍未答。
+2. **发布签字须单独人工审批**；按 CONCERNS 放行继续开发、§4.4 豁免留痕、发布签字、上线、热修、回滚为互不替代的动作，均须用户本人批准。**B1 人工签收的完成不压缩、不替代本条**（用户 2026-12-19 23:45 拍板「发布签字那一步单独审批，别被签收压了」，独立门声明见 §3.1 表后）。本次登记的 §4.4 豁免留痕同样**不压缩、不替代本条**；3.1-4 仍为 `待用户`。
 3. `https://guandan-debug-preview.app.workbuddy.host/?sharecode=MZJBE4YYCF` 为**调试预览链接，不等于正式上线**；首次手动发布 run `50492012455` 使 GitHub Pages 项目站点可用，但属**审批门通道验证**，不是经用户发布签字的正式上线；当前**无经审批的正式发布链接**。
-4. 本任务**未执行**任何发布 / 部署工具调用（含未发起 `gh workflow run`）、`git` 写操作（commit / push / 建 PR / 删文件 / reset / force push）、未装依赖、未启停 dev server、未改 `src/` / spec / 配置 / workflow / `package.json` / `.gitignore` / 其它 docs，未修改 `m2-closeout-gate-review.md`；仓库写入仅限本草案的状态同步与 `CHANGELOG.md` 的 #16–#20 续写，临时核验输出不入库，未定版、未打 tag。
-5. 质量门为**建议性门控**；最终放行、版本定版、对外宣称与 go/no-go 判定一律由用户拍板。**部署审批门与首次手动发布 run 不改变 CONCERNS 判定，本草案的 go-live 结论仍为 NO-GO（待前置条件闭环）**。
+4. 本任务**未执行**任何发布 / 部署工具调用（含未发起 `gh workflow run`）、`git` 写操作（commit / push / 建 PR / 删文件 / reset / force push）、未装依赖、未启停 dev server、未改 `src/` / tests / 配置 / workflow / `CHANGELOG.md` / `package.json` / `.gitignore`，未修改 `m2-closeout-gate-review.md` 与 `m2-closeout-signoff.md`，**未代用户发布签字**；§4.2 签收表的代拟与改判由用户 2026-12-20 明确授权并确认「同意，请落实」，非擅自代填。仓库写入仅限本草案状态同步与 `m2-closeout-playtest.md` 的 §4.2 回填，临时核验输出不入库，未定版、未打 tag。主理人此前写入本文件的 3 处本地改动（3.1-4 标题与依据、§3.1 表后独立门声明、§7 第 2 条）**完整保留**。
+5. 质量门为**建议性门控**；最终放行、版本定版、对外宣称与 go/no-go 判定一律由用户拍板。**部署审批门、首次手动发布 run、§4.4 豁免留痕、canonical build 复核留痕均不改变 CONCERNS 判定，本草案的 go-live 结论仍为 NO-GO（待前置条件闭环）**。
 
 ---
 
-*路远行 · 游戏发布与运营管理师 · 游戏开发工作室 · RELEASE-GD-M2-CLOSEOUT-CHECKLIST；草案基于 `46b2d47` 起草、同步到 `3ab2e80`（只读 `git` / `gh` / `curl` 核验），门控 CONCERNS、B1 签收未完成、发布签字须单独人工审批、go/no-go = NO-GO，调试预览链接与审批门首次 run 均不等于正式上线。本草案不构成发布授权、不执行发布。*
+*路远行 · 游戏发布与运营管理师 · 游戏开发工作室 · RELEASE-GD-M2-CLOSEOUT-CHECKLIST；草案基于 `46b2d47` 起草、同步到 `3ab2e80`（只读 `git` / `gh` / `curl` 核验），本次补登记 2026.12.20 §4.4 豁免留痕，门控 CONCERNS、B1 签收未完成、发布签字须单独人工审批（独立门，别被签收压了）、go/no-go = NO-GO，调试预览链接与审批门首次 run 均不等于正式上线。本草案不构成发布授权、不执行发布。*
