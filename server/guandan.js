@@ -24,6 +24,30 @@ const HUMAN_TURN_MS = 25 * 1000;           // 真人回合超时
 const OFFLINE_TURN_MS = 2500;              // 掉线玩家由 AI 快速接管
 const AI_THINK_MS = 700;
 
+// ===== 测试专用确定性注入（仅 GD_TEST_SEED 显式开启时生效） =====
+// 默认行为保持 crypto.randomInt + Math.random 不变；测试实例由 harness 单独拉起，
+// 使用与客户端 ?test=1 完全相同的 LCG，保证双端牌堆/首手一致。
+const TEST_SEED = typeof process.env.GD_TEST_SEED === 'string' && process.env.GD_TEST_SEED.trim() !== ''
+  ? Number(process.env.GD_TEST_SEED)
+  : null;
+const TEST_FIRST_SEAT = Number.isInteger(Number(process.env.GD_TEST_FIRST_SEAT))
+  ? Number(process.env.GD_TEST_FIRST_SEAT)
+  : 0;
+const TEST_NAMES = ['你', '对手A', '队友', '对手B'];
+
+function isTestMode() {
+  return TEST_SEED !== null && Number.isFinite(TEST_SEED);
+}
+
+function makeTestRng() {
+  let s = (TEST_SEED >>> 0);
+  return () => { s = (Math.imul(1664525, s) + 1013904223) >>> 0; return s / 2 ** 32; };
+}
+
+function defaultRng() {
+  return () => crypto.randomInt(0, 2 ** 30) / 2 ** 30;
+}
+
 /** roomCode -> room */
 const rooms = new Map();
 
@@ -55,7 +79,7 @@ function createRoom(hostSeat, hostName, hostToken) {
     createdAt: Date.now(),
   };
   room.seats[hostSeat] = {
-    seat: hostSeat, name: hostName, token: hostToken, ws: null,
+    seat: hostSeat, name: isTestMode() ? TEST_NAMES[hostSeat] : hostName, token: hostToken, ws: null,
     isAI: false, online: false, difficulty: 'medium',
   };
   rooms.set(room.code, room);
@@ -233,7 +257,7 @@ function scheduleTurn(room) {
 
 function fillAI(room, aiCount, difficulty) {
   if (aiCount <= 0) return;
-  const names = generateAINames(Math.max(aiCount, 3));
+  const names = isTestMode() ? TEST_NAMES : generateAINames(Math.max(aiCount, 3)).map((n) => `🤖 ${n}`);
   const order = [1, 3, 2];
   let idx = 0;
   let placed = 0;
@@ -241,7 +265,7 @@ function fillAI(room, aiCount, difficulty) {
     if (placed >= aiCount) break;
     if (!room.seats[seat]) {
       room.seats[seat] = {
-        seat, name: `🤖 ${names[idx] || `AI${idx + 1}`}`, token: null, ws: null,
+        seat, name: isTestMode() ? names[seat] : (names[idx] || `AI${idx + 1}`), token: null, ws: null,
         isAI: true, online: true, difficulty,
       };
       idx++;
@@ -257,8 +281,9 @@ function startGame(room, aiCount, difficulty) {
   const filled = room.seats.filter(Boolean).length;
   if (filled < 4) return `还差 ${4 - filled} 人（或增加 AI 数量）`;
   const names = room.seats.map((p, i) => p?.name || `玩家${i + 1}`);
-  const firstSeat = Math.floor(Math.random() * 4);
-  room.state = gdNewGame(2, names, firstSeat, 0, null, () => crypto.randomInt(0, 2 ** 30) / 2 ** 30);
+  const firstSeat = isTestMode() ? TEST_FIRST_SEAT : Math.floor(Math.random() * 4);
+  const rng = isTestMode() ? makeTestRng() : defaultRng();
+  room.state = gdNewGame(2, names, firstSeat, 0, null, rng);
   room.status = 'playing';
   broadcastRoom(room);
   broadcastState(room);
@@ -272,7 +297,7 @@ function nextRound(room) {
   const st = room.state;
   room.state = gdNewGame(
     st.level, names, st.finished[0] ?? 0, st.aStrikes || 0, st.tributePlan,
-    () => crypto.randomInt(0, 2 ** 30) / 2 ** 30,
+    isTestMode() ? makeTestRng() : defaultRng(),
   );
   room.status = 'playing';
   broadcastRoom(room);

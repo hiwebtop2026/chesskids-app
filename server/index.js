@@ -28,6 +28,12 @@ const PORT = Number(process.env.PORT) || 3001;
 // 生产环境建议保持 127.0.0.1（仅反代可达），本地联调可 HOST=0.0.0.0
 const HOST = process.env.HOST || '0.0.0.0';
 
+// 掼蛋测试专用确定性开关：由 server/guandan.js 读取 GD_TEST_SEED / GD_TEST_FIRST_SEAT；
+// 未设置时服务端保持 crypto.randomInt + Math.random 默认行为不变。
+if (process.env.GD_TEST_SEED) {
+  console.log(`[ChessKids] 掼蛋确定性测试模式已启用: GD_TEST_SEED=${process.env.GD_TEST_SEED}`);
+}
+
 /** 等待中（不足 2 人）房间的空闲回收时间 */
 const RELAY_ROOM_TTL_MS = 30 * 60 * 1000;
 /** 房间回收扫描间隔 */
