@@ -61,8 +61,10 @@ export function enterFullscreen(): void {
   } catch { enterImmersive(); }
 }
 
+/** 幂等退出：无论当前处于沉浸、真全屏还是两者叠加，一次调用都成对清零。
+ *  退出路径（goHome / exitPopup / 组件卸载）统一复用本函数，避免状态跨界面残留。 */
 export function exitFullscreen(): void {
-  if (isImmersive()) { document.body.classList.remove('ios-immersive'); }
+  document.body.classList.remove('ios-immersive');
   try {
     const doc = document as any;
     if (document.fullscreenElement) {

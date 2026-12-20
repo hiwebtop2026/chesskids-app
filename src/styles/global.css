@@ -3505,6 +3505,29 @@ ul {
   color: var(--text-white);
 }
 
+/* standalone 退出后的明确文案（R4）：落在首页顶部，用户可手动关闭 */
+.gd-exit-notice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 10px auto 0;
+  padding: 8px 14px;
+  max-width: 92%;
+  border-radius: 999px;
+  background: rgba(46, 125, 50, 0.12);
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.gd-exit-notice button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
 /* ===== 首页棋类选择 ===== */
 .home-main {
   display: flex;
@@ -7107,6 +7130,36 @@ ul {
   background: rgba(6, 24, 16, 0.85);
   border-color: rgba(255, 215, 0, 0.65);
   transform: scale(1.06);
+}
+/* popup 根容器：牌桌为 fixed 定位，显式给高度避免零高度容器被判不可见
+   （guandan-stage.css 有 min-height:0 !important，此处需同等 importance + 更高 specificity） */
+.app.gd-popup-root { min-height: 100dvh !important; }
+/* 浮动态内常驻的返回首页入口（D-01）：不依赖被 .gd-float-active 隐藏的 .app-header */
+/* 选择器需压过 guandan-stage.css 的 .gd3-stage.gd-table > * { position: relative } */
+.gd3-stage.gd-table > .gd-home-back {
+  position: absolute;
+  right: 12px;
+  top: 10px;
+  z-index: 70;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 215, 0, 0.4);
+  border-radius: 999px;
+  background: rgba(6, 24, 16, 0.55);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #ffe8c8;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+.gd-home-back:hover { background: rgba(6, 24, 16, 0.85); border-color: rgba(255, 213, 79, 0.65); }
+@media (max-width: 640px) {
+  .gd3-stage.gd-table > .gd-home-back { min-height: 34px; padding: 0 10px; font-size: 12px; }
 }
 /* 折叠菜单面板：左上角把手下方下拉展开 */
 .gd-menu-panel {

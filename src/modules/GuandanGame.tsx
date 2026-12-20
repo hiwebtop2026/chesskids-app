@@ -1,6 +1,6 @@
-import { useState, useRef, useCallback, useEffect, useMemo, type CSSProperties } from 'react';
-import { enterFullscreen, exitFullscreen } from '../utils/fullscreen';
-import { requestStandaloneGuide } from '../utils/standalone';
+import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, type CSSProperties } from 'react';
+import { enterFullscreen, enterImmersive, exitFullscreen } from '../utils/fullscreen';
+import { requestStandaloneGuide, isStandaloneMode } from '../utils/standalone';
 import { openGameWindow } from '../utils/gameWindow';
 import { playGdBombEffect, playGdWinEffect } from '../utils/gdEffects';
 import { GuandanCardFace, describePlay } from '../components/GuandanCardFace';
@@ -35,7 +35,7 @@ import {
 export * from '../engine/guandan/core.ts';
 // M2 状态机归一：单机与联机共用 room.ts 的唯一状态类型 / 唯一回合引擎 / 唯一开局函数。
 import {
-  type GDGameState, gdApplyTurn, gdNewGame, nextAliveSeat,
+  type GDGameState, gdApplyTurn, gdNewGame, nextAliveSeat, maskStateFor,
 } from '../engine/guandan/room.ts';
 // M2 核心归一：唯一 AI 决策入口 + 唯一选牌口径 + 共享提示 hook
 import { aiDecide } from '../engine/guandanAI';
@@ -101,6 +101,43 @@ const NAMES = ['你', '对手A', '队友', '对手B'];
 const SEAT_NAMES_SHORT = ['南', '西', '北', '东'];
 // 座位：0=玩家(南) 2=队友(北) 1=右对手 3=左对手（对家组队 0-2 / 1-3）
 
+// ================================================================
+// 测试专用钩子（DEV 编译期门控；生产构建 import.meta.env.DEV=false，整段不生效）
+// ?test=1 额外启用确定性牌堆 / 首手 / 大师难度，供 L3 双端 harness 使用。
+// ================================================================
+declare global {
+  interface Window { __GD_TEST_HOOKS__?: Record<string, any> }
+}
+
+const GD_TEST_HOOK_ENABLED = import.meta.env.DEV;
+
+type GdLocalTestConfig = { enabled: boolean; seed: number; firstSeat: number; master: boolean };
+function gdLocalTestConfig(): GdLocalTestConfig {
+  if (!GD_TEST_HOOK_ENABLED) return { enabled: false, seed: 66, firstSeat: 0, master: false };
+  try {
+    const p = new URLSearchParams(window.location.search);
+    if (!p.has('test')) return { enabled: false, seed: 66, firstSeat: 0, master: false };
+    const seed = Number(p.get('seed'));
+    return {
+      enabled: true,
+      seed: Number.isFinite(seed) ? seed : 66,
+      firstSeat: 0,
+      master: p.get('ai') === 'master',
+    };
+  } catch {
+    return { enabled: false, seed: 66, firstSeat: 0, master: false };
+  }
+}
+
+function gdTestLcg(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => { s = (Math.imul(1664525, s) + 1013904223) >>> 0; return s / 2 ** 32; };
+}
+
+function gdClone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T;
+}
+
 export function GuandanGame({ onExit }: { onExit?: () => void }) {
   const [game, setGame] = useState<GameState | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
@@ -132,7 +169,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
   const levelBeforeRef = useRef(2);
 
   // ===== AI 难度与自适应学习 =====
-  const [aiDifficulty] = useState<GDAIDifficulty | 'auto'>('auto');
+  const [aiDifficulty] = useState<GDAIDifficulty | 'auto'>(() => (gdLocalTestConfig().master ? 'master' : 'auto'));
   const [learningProfile, setLearningProfile] = useState<GuandanLearningProfile | null>(null);
   const firstPlayTypeRef = useRef<PlayType | null>(null);
   const bombsUsedRef = useRef(0);
@@ -167,6 +204,12 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     try { enterFullscreen(); } catch { /* 忽略 */ }
   }, []);
 
+  // 沉浸态即时生效（无需手势，也不等 400ms 的 fullscreen 定时器）：
+  // 退出路径从此有稳定的前置状态，避免「刚进牌桌就退出」时 class 尚未加上。
+  useLayoutEffect(() => {
+    try { enterImmersive(); } catch { /* 忽略 */ }
+  }, []);
+
   // 首次用户手势解锁掼蛋音频（浏览器自动播放策略）
   useEffect(() => {
     const unlock = () => unlockGdAudio();
@@ -178,8 +221,25 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
   useEffect(() => {
     if (floating) document.body.classList.add('gd-float-active');
     else document.body.classList.remove('gd-float-active');
-    return () => document.body.classList.remove('gd-float-active');
   }, [floating]);
+
+  // 卸载时成对清理：浮动态 + 沉浸态 + 真全屏都不允许跨界面残留（D-02 / D-04）
+  useEffect(() => () => {
+    document.body.classList.remove('gd-float-active');
+    try { exitFullscreen(); } catch { /* 忽略 */ }
+  }, []);
+
+  // 退出单一出口：先清状态，再执行导航语义（onExit 存在与否行为一致）
+  const handleExit = useCallback(() => {
+    setMenuOpen(false);
+    setFloating(false);
+    document.body.classList.remove('gd-float-active');
+    try { exitFullscreen(); } catch { /* 忽略 */ }
+    onExit?.();
+  }, [onExit]);
+
+  // standalone 下不再承诺「关闭游戏」，文案改为「返回首页」
+  const exitLabel = isStandaloneMode() ? '🏠 返回首页' : '🚪 退出游戏';
 
   const startNew = useCallback((prevLevel?: number, keepStrikes = 0, tributePlan: { from: number; to: number }[] | null = null, firstSeat?: number) => {
     // 新一局：清空逐步记录与理牌快照
@@ -191,8 +251,11 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     // 先手：首局随机；重开时默认头游先出（可传 firstSeat 覆盖）。
     // 发牌 + 双下进贡/还贡 + 抗贡（含抗贡后由上盘头游先出）统一交给 room.ts 的 gdNewGame，
     // 其文案以 playerNames 为名，传入 NAMES 即与旧单机进贡提示逐字一致。
-    const first = firstSeat !== undefined ? firstSeat : (prevLevel === undefined ? Math.floor(Math.random() * 4) : 0);
-    setGame(gdNewGame(lv, NAMES, first, keepStrikes, tributePlan));
+    const testCfg = gdLocalTestConfig();
+    const first = testCfg.enabled
+      ? testCfg.firstSeat
+      : (firstSeat !== undefined ? firstSeat : (prevLevel === undefined ? Math.floor(Math.random() * 4) : 0));
+    setGame(gdNewGame(lv, NAMES, first, keepStrikes, tributePlan, testCfg.enabled ? gdTestLcg(testCfg.seed) : undefined));
     setSelected([]);
     // 发牌动画（1.1s 后结束，期间不响应点牌）+ 发牌音效
     setDealing(true);
@@ -279,18 +342,22 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
   }, [game]);
 
   // 玩家出牌
-  const doPlay = useCallback(() => {
+  // cardsOverride 仅供 DEV 测试钩子传入确定性动作；普通 UI 路径完全不变。
+  const doPlay = useCallback((cardsOverride?: GCard[]) => {
     if (!isMyTurn) return;
-    // 非法出牌不再静默：抖动 + 音效，并保留选中让玩家调整
-    if (!selInfo || !selBeats || selectedCards.length === 0) {
-      setInvalidAt(Date.now());
-      playGdSfx('pass');
-      return;
+    const cards = cardsOverride ?? selectedCards;
+    if (!cardsOverride) {
+      // 非法出牌不再静默：抖动 + 音效，并保留选中让玩家调整
+      if (!selInfo || !selBeats || cards.length === 0) {
+        setInvalidAt(Date.now());
+        playGdSfx('pass');
+        return;
+      }
+      playGdSfx('play');
+      gdVibrate(12);
     }
     setSelected([]);
-    playGdSfx('play');
-    gdVibrate(12);
-    dispatchTurn(0, selectedCards);
+    dispatchTurn(0, cards);
   }, [isMyTurn, selInfo, selBeats, selectedCards, dispatchTurn]);
 
   const doPass = useCallback(() => {
@@ -299,6 +366,43 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     playGdSfx('pass');
     dispatchTurn(0, null);
   }, [game, dispatchTurn, isMyTurn]);
+
+  // DEV 测试钩子：只暴露组件当前状态的可序列化快照 + 既有动作入口，不新增产品逻辑。
+  useEffect(() => {
+    if (!GD_TEST_HOOK_ENABLED) return;
+    const api = {
+      getSnapshot: () => {
+        const st = game;
+        return {
+          state: st ? gdClone(st) : null,
+          // 联机端收到的是按座位遮罩的视角；单机端用同一个共享函数投影到座位 0，
+          // 使两端“UI 可见状态”逐字段可比（含手牌 / handCounts / current / lastPlay / finished）。
+          uiState: st ? gdClone(maskStateFor(st, 0)) : null,
+          seat: 0,
+          transport: 'local',
+          roomCode: '',
+        };
+      },
+      act: (action: { type: 'play'; ids: number[] } | { type: 'pass' }) => {
+        if (!game) return false;
+        if (action.type === 'pass') {
+          if (!game.lastPlay) return false;
+          doPass();
+          return true;
+        }
+        const cards = action.ids
+          .map((id) => game.hands[0].find((c) => c.id === id))
+          .filter((c): c is GCard => !!c);
+        if (cards.length === 0 || cards.length !== action.ids.length) return false;
+        doPlay(cards);
+        return true;
+      },
+    };
+    window.__GD_TEST_HOOKS__ = { ...(window.__GD_TEST_HOOKS__ || {}), local: api };
+    return () => {
+      if (window.__GD_TEST_HOOKS__) delete window.__GD_TEST_HOOKS__.local;
+    };
+  }, [game, doPlay, doPass]);
 
   // 一键理牌：首次点击保存原始顺序快照（供"恢复"还原），再点切换理牌方案
   const doOneKeySort = useCallback(() => {
@@ -482,7 +586,8 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
         finished: game.finished,
         roundPass: game.roundPass,
         difficulty: actualDifficulty,
-        configOverride: learningProfile?.evalParams,
+        // 测试实例必须走难度档位原生的 master 配置；默认学习档案权重是 medium，会污染双端一致性。
+        configOverride: gdLocalTestConfig().enabled ? undefined : learningProfile?.evalParams,
       });
       // 统计 AI 使用炸弹次数（用于学习档案）
       if (decision.play && decision.play.length >= 4) {
@@ -730,6 +835,13 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
             <span className="gd-handle-bar" />
             <span className="gd-handle-bar" />
           </button>
+          {/* 浮动态下 .app-header 被 CSS 隐藏，牌桌内常驻可见的返回入口（D-01） */}
+          <button
+            className="home-back-btn gd-home-back"
+            onClick={(e) => { e.stopPropagation(); handleExit(); }}
+            title="返回首页"
+            aria-label="返回首页"
+          >🏠 首页</button>
           <div className={`gd-menu-panel ${menuOpen ? 'open' : ''}`} onClick={(e) => e.stopPropagation()}>
             <div className="gd-menu-grid">
               <button
@@ -782,8 +894,8 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
               >
                 {vibOn ? '📳 震动开' : '📴 震动关'}
               </button>
-              <button className="gd-menu-btn danger" onClick={() => { if (onExit) onExit(); else { setFloating(false); try { exitFullscreen(); } catch { /* 忽略 */ } } }}>
-                🚪 退出游戏
+              <button className="gd-menu-btn danger" onClick={handleExit}>
+                {exitLabel}
               </button>
             </div>
             <div className="gd-menu-hint">点击棋盘任意位置关闭面板</div>
@@ -875,7 +987,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
           <>
             <button className="gd-btn gd-btn-pass" onClick={doPass} disabled={!canPass}>不出</button>
             <button className="gd-btn gd-btn-hint" onClick={applyHint} disabled={!isMyTurn}>提示</button>
-            <button className="gd-btn gd-btn-play gd-btn-primary" onClick={doPlay} disabled={!canPlay}>出牌</button>
+            <button className="gd-btn gd-btn-play gd-btn-primary" onClick={() => doPlay()} disabled={!canPlay}>出牌</button>
           </>
         )}
         {/* 已出完玩家：理牌/恢复理牌对已无手牌的玩家无意义，一并隐藏 */}

@@ -4,9 +4,9 @@
  * 人数不足时可用 AI 补位，支持 1 人 + 3AI / 2 人 + 2AI / 3 人 + 1AI
  * 消息协议：JOIN / WELCOME / ROOM_STATE / STATE / PLAY / PASS / ERROR / LEAVE / AI_PLAY
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { enterFullscreen, exitFullscreen } from '../utils/fullscreen';
-import { requestStandaloneGuide } from '../utils/standalone';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { enterFullscreen, enterImmersive, exitFullscreen } from '../utils/fullscreen';
+import { requestStandaloneGuide, isStandaloneMode } from '../utils/standalone';
 import { openGameWindow } from '../utils/gameWindow';
 import { playGdBombEffect, playGdWinEffect } from '../utils/gdEffects';
 import { GuandanCardFace, describePlay } from '../components/GuandanCardFace';
@@ -69,6 +69,15 @@ const ICE_SERVERS = [
 ];
 
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+// DEV 测试钩子（生产构建 import.meta.env.DEV=false，整段不生效）
+declare global {
+  interface Window { __GD_TEST_HOOKS__?: Record<string, any> }
+}
+const GD_TEST_HOOK_ENABLED = import.meta.env.DEV;
+function gdClone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T;
+}
 
 /**
  * 生成房间号：6位字母数字 + 1位节点序号(0-3) = 共7位
@@ -885,6 +894,11 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     lastHandLenRef.current = len;
   }, [myHand.length]);
 
+  // 沉浸态即时生效（无需手势）：与单机一致，退出路径有稳定前置状态
+  useLayoutEffect(() => {
+    try { enterImmersive(); } catch { /* 忽略 */ }
+  }, []);
+
   // 首次用户手势解锁音频
   useEffect(() => {
     const unlock = () => unlockGdAudio();
@@ -1054,6 +1068,41 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     }
   };
 
+  // DEV 测试钩子：只暴露组件当前状态的可序列化快照 + 既有动作入口；服务端通道仍为唯一权威。
+  useEffect(() => {
+    if (!GD_TEST_HOOK_ENABLED) return;
+    const api = {
+      getSnapshot: () => ({
+        state: game ? gdClone(game) : null,
+        // 服务端已按座位 maskStateFor 下发；这就是联机端 UI 实际持有的状态。
+        uiState: game ? gdClone(game) : null,
+        seat: mySeat,
+        transport,
+        roomCode,
+        status,
+        role,
+      }),
+      act: (action: { type: 'play'; ids: number[] } | { type: 'pass' }) => {
+        if (!game) return false;
+        if (action.type === 'pass') {
+          if (!game.lastPlay) return false;
+          doPass();
+          return true;
+        }
+        const cards = action.ids
+          .map((id) => game.hands[mySeat].find((c) => c.id === id))
+          .filter((c): c is GCard => !!c);
+        if (cards.length === 0 || cards.length !== action.ids.length) return false;
+        doPlay(cards);
+        return true;
+      },
+    };
+    window.__GD_TEST_HOOKS__ = { ...(window.__GD_TEST_HOOKS__ || {}), online: api };
+    return () => {
+      if (window.__GD_TEST_HOOKS__) delete window.__GD_TEST_HOOKS__.online;
+    };
+  }, [game, mySeat, transport, roomCode, status, role, doPlay, doPass]);
+
   // 连续点击提示：与单机共用 selection.ts 纯函数核 + useGdHint（候选枚举统一 core.allBeats）
   const { applyHint } = useGdHint({
     hand: myHand,
@@ -1082,8 +1131,26 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
   useEffect(() => {
     if (floating) document.body.classList.add('gd-float-active');
     else document.body.classList.remove('gd-float-active');
-    return () => document.body.classList.remove('gd-float-active');
   }, [floating]);
+
+  // 卸载时成对清理：浮动态 + 沉浸态 + 真全屏都不允许跨界面残留（D-02 / D-04）
+  useEffect(() => () => {
+    document.body.classList.remove('gd-float-active');
+    try { exitFullscreen(); } catch { /* 忽略 */ }
+  }, []);
+
+  // 退出单一出口：菜单、大厅 ✕、牌桌返回键共用；先清状态再导航
+  const handleExit = useCallback(() => {
+    setMenuOpen(false);
+    setFloating(false);
+    document.body.classList.remove('gd-float-active');
+    try { exitFullscreen(); } catch { /* 忽略 */ }
+    onExit?.();
+  }, [onExit]);
+
+  // standalone 下文案不再承诺「关闭游戏 / 回桌面」
+  const exitLabel = isStandaloneMode() ? '🏠 返回首页' : '🚪 退出游戏';
+  const lobbyCloseLabel = isStandaloneMode() ? '返回首页' : '退出联机房间';
 
   // ============ 状态一致性自动校正 ============
   // 终极防御：任何状态变更后，如果 current 指向已出完/无牌玩家，自动推进到下一位活人
@@ -1204,7 +1271,7 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
   if (status === 'lobby' || status === 'connecting' || status === 'error') {
     return (
       <div className="gd-online">
-        {onExit && <button className="gd3-lobby-close" onClick={onExit} aria-label="退出联机">✕</button>}
+        {onExit && <button className="gd3-lobby-close" onClick={handleExit} aria-label={lobbyCloseLabel}>✕</button>}
         <div className="gd-online-card">
           <h2>🃏 掼蛋 · 联机对战</h2>
           <p className="gd-online-sub">四人两两组队 · 经典规则 · 创建房间分享给好友即可开局</p>
@@ -1333,7 +1400,7 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
 
     return (
       <div className="gd-online">
-        {onExit && <button className="gd3-lobby-close" onClick={onExit} aria-label="退出房间">✕</button>}
+        {onExit && <button className="gd3-lobby-close" onClick={handleExit} aria-label={lobbyCloseLabel}>✕</button>}
         <div className="gd-online-card">
           <h2>🃏 掼蛋房间</h2>
           <div className="gd-room-code" onClick={copyRoomCode} title="点击复制房间号">
@@ -1393,7 +1460,7 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     };
     return (
       <div className="gd-online">
-        {onExit && <button className="gd3-lobby-close" onClick={onExit} aria-label="退出房间">✕</button>}
+        {onExit && <button className="gd3-lobby-close" onClick={handleExit} aria-label={lobbyCloseLabel}>✕</button>}
         <div className="gd-online-card">
           <h2>🃏 已加入房间</h2>
           <div className="gd-room-code">
@@ -1552,6 +1619,13 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
             <span className="gd-handle-bar" />
             <span className="gd-handle-bar" />
           </button>
+          {/* 浮动态下 .app-header 被 CSS 隐藏，牌桌内常驻可见的返回入口（D-01） */}
+          <button
+            className="home-back-btn gd-home-back"
+            onClick={(e) => { e.stopPropagation(); handleExit(); }}
+            title="返回首页"
+            aria-label="返回首页"
+          >🏠 首页</button>
           <div className={`gd-menu-panel ${menuOpen ? 'open' : ''}`} onClick={(e) => e.stopPropagation()}>
             <div className="gd-menu-grid">
               <button className="gd-menu-btn" onClick={() => {
@@ -1600,8 +1674,8 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
                   🔄 开始下一局
                 </button>
               )}
-              <button className="gd-menu-btn danger" onClick={() => { if (onExit) onExit(); else { setFloating(false); try { exitFullscreen(); } catch { /* 忽略 */ } } }}>
-                🚪 退出游戏
+              <button className="gd-menu-btn danger" onClick={handleExit}>
+                {exitLabel}
               </button>
             </div>
             <div className="gd-menu-hint">点击棋盘任意位置关闭面板</div>

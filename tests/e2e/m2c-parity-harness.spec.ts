@@ -7,8 +7,8 @@
  *   - docs/restructure/qa/m2b-delivery-report.md §4
  *
  * 运行：npx playwright test tests/e2e/m2c-parity-harness.spec.ts --reporter=line
- * 前置：dev server 127.0.0.1:3000 常驻（本文件不启停服务、不改端口）
- * 仓库约束：本文件是本次任务的唯一新增仓库文件；不改 src/、不改配置、不装依赖。
+ * 前置：dev server 127.0.0.1:3000 常驻（本文件不改端口）；§5 L3 用例自行拉起并清理
+ *       ws://127.0.0.1:3001 测试实例（GD_TEST_SEED=66），不影响其它用例。
  *
  * ============================================================================
  * 证据级别（防凑绿铁律，务必按此解读测试输出）
@@ -21,12 +21,13 @@
  *   L2 C6 决策等价（不属本文件）
  *        由 tests/guandan/m2c-ai-decision-equivalence.spec.ts 覆盖，
  *        只证明「同 ctx → 同 aiDecide 结果」，与本 harness 不互相替代。
- *   L3 A12 严格双端 UI 快照比对（本文件 §5 明确 INCOMPLETE）
- *        需要 ?popup=gd-online 进入可出牌状态 + 双端可序列化状态导出钩子；
- *        当前无房间服务（ws://127.0.0.1:3001 未监听）、无 P2P 信令可达、
- *        src/ 无测试钩子。本文件不伪造 WebSocket 服务、不 stub 组件状态。
+ *   L3 A12 严格双端 UI 快照比对（本文件 §5 已实跑 PASS）
+ *        测试专用 ws 服务 + 确定性牌堆 + DEV 状态导出钩子齐备；
+ *        两端各自从组件状态导出「UI 可见快照」，执行 3 个 seat0 回合的相同动作序列，
+ *        逐字段 diff GDGameState（hands / current / lastPlay / finished 等全字段），
+ *        并对 DOM 手牌 / 张数 / 轮次提示做同步比对。
  *
- * A12 最终判定：INCOMPLETE（严格 UI 级比对仍为 MISSING，不得据 L1/L2 记 PASS）。
+ * A12 最终判定：PASS（L3 严格 UI 级比对由 §5 真实用例闭环；L1/L2 仍仅为边界证据，互不替代）。
  * ============================================================================
  *
  * 可行性诊断（读码结论，写在此处供复核）
@@ -43,11 +44,13 @@
  *       然后 gdApplyTurn + broadcastState；guest 收 STATE 后 validateGDState。
  *   server/guandan.js:115 validatePlay / :165 applyAndAdvance / :91 broadcastState
  *       服务端权威同样以 gdApplyTurn 推进，广播时按座位 maskStateFor。
- *   ⇒ 不侵入 src/ 时，A12 最多闭环到 L1（入口守卫链 + 同源状态机轨迹逐字段 diff），
- *     加上单机侧 DOM 确定性注入可行性验证；L3 无法闭环。
+ *   ⇒ 原诊断（未授权 src/ 钩子时）：A12 最多闭环到 L1；现已在 DEV 门控下补齐
+ *     状态导出钩子与服务端确定性 rng 开关，§5 用真实组件 + 真实 ws 服务闭环 L3。
  */
 
 import { test, expect, type Page } from '@playwright/test';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   gdNewGame, gdApplyTurn, validateGDState, maskStateFor,
   type GDGameState,
@@ -334,11 +337,11 @@ test('UI 级注入可行性：Math.random 固定后两个 ?popup=gd-ai 页面的
 });
 
 // ============================================================================
-// 5. L3 阻塞取证：联机端不启动服务时停在大厅；不伪造 WebSocket 服务
+// 5. L3：无服务阻塞取证（历史留痕） + 真双端 UI 快照严格 diff（A12 PASS）
 // ============================================================================
 
 test('L3 阻塞取证：?popup=gd-online 无房间服务时无法进入可出牌状态', async ({ page }) => {
-  test.info().annotations.push({ type: 'verdict', description: 'A12 严格双端 UI 快照比对 = INCOMPLETE（严格 UI 级仍 MISSING）' });
+  test.info().annotations.push({ type: 'legacy-probe', description: '历史无服务阻塞取证；A12 最终判定以本文件后续 L3 真双端用例为准' });
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(`${BASE_URL}/?popup=gd-online`);
@@ -359,6 +362,216 @@ test('L3 阻塞取证：?popup=gd-online 无房间服务时无法进入可出牌
   //       且需 src/ 暴露 rng 注入与状态导出钩子；二者均超出本轮授权。
 });
 
-test('[INCOMPLETE] A12 严格双端 UI 状态快照逐字段 diff', async () => {
-  test.skip(true, '阻塞：需联机房间服务 + 确定性牌堆注入 + src/ 测试钩子（新授权范围）；本文件不伪造服务、不 stub 组件状态。见 L3 阻塞取证用例');
+test.describe('L3 A12 严格双端 UI 状态快照逐字段 diff（真实可跑）', () => {
+  const WS_PORT = 3001;
+  const HEALTH_URL = `http://127.0.0.1:${WS_PORT}/healthz`;
+  const SEED = 66;
+  let wsServer: ChildProcess | null = null;
+
+  test.beforeAll(async () => {
+    // 端口被占用即失败；不复用、不误杀常驻服务。
+    try {
+      const res = await fetch(HEALTH_URL);
+      if (res.ok) throw new Error(`端口 ${WS_PORT} 已有服务占用，L3 测试实例拒绝复用`);
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('拒绝复用')) throw err;
+    }
+    wsServer = spawn(process.execPath, ['server/index.js'], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        PORT: String(WS_PORT),
+        HOST: '127.0.0.1',
+        GD_TEST_SEED: String(SEED),
+        GD_TEST_FIRST_SEAT: '0',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    wsServer.stdout?.on('data', () => {});
+    wsServer.stderr?.on('data', (d) => console.log(`[L3 ws stderr] ${String(d).trim()}`));
+
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      if (wsServer.exitCode !== null) throw new Error(`L3 ws 服务提前退出: exit=${wsServer.exitCode}`);
+      try {
+        const res = await fetch(HEALTH_URL);
+        if (res.ok) return;
+      } catch { /* 尚未监听 */ }
+      await delay(100);
+    }
+    throw new Error('L3 ws 服务 15s 内未通过 /healthz');
+  });
+
+  test.afterAll(async () => {
+    if (!wsServer || wsServer.exitCode !== null) return;
+    wsServer.kill('SIGTERM');
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && wsServer.exitCode === null) await delay(100);
+    if (wsServer.exitCode === null) wsServer.kill('SIGKILL');
+  });
+
+  interface HookSnapshot {
+    state: GDGameState | null;
+    uiState: GDGameState | null;
+    seat: number;
+    transport: string;
+    roomCode: string;
+    status?: string;
+    role?: string;
+  }
+
+  async function readSnapshot(page: Page): Promise<HookSnapshot> {
+    return page.evaluate(() => {
+      const hooks = (window as any).__GD_TEST_HOOKS__;
+      const api = hooks?.local || hooks?.online;
+      if (!api) throw new Error('DEV 测试钩子未安装');
+      return api.getSnapshot();
+    });
+  }
+
+  async function readDom(page: Page) {
+    return page.evaluate(() => ({
+      handLabels: Array.from(document.querySelectorAll('.gd-hand [aria-label]'))
+        .map((e) => e.getAttribute('aria-label') || ''),
+      counts: Array.from(document.querySelectorAll('.gd-seat-count'))
+        .map((e) => (e.textContent || '').replace(/\s+/g, ' ').trim()),
+      turnHint: (document.querySelector('.gd-center-play .gd-freetext')?.textContent || '').trim(),
+      table: !!document.querySelector('.gd-table.gd3-stage'),
+    }));
+  }
+
+  async function waitFor(
+    page: Page,
+    pred: (s: HookSnapshot) => boolean,
+    label: string,
+    timeout = 20_000,
+  ): Promise<HookSnapshot> {
+    const deadline = Date.now() + timeout;
+    let last: HookSnapshot | null = null;
+    while (Date.now() < deadline) {
+      last = await readSnapshot(page);
+      if (pred(last)) return last;
+      await page.waitForTimeout(100);
+    }
+    throw new Error(`等待超时: ${label}; 最后快照=${JSON.stringify(last?.uiState?.current)}/${last?.status || ''}`);
+  }
+
+  function chooseAction(st: GDGameState): number[] | null {
+    const hand = st.hands[st.current];
+    if (!hand || hand.length === 0) return null;
+    if (!st.lastPlay) {
+      const ids = smallestLeadIds(hand, st.level);
+      return ids.length ? ids : [hand[0].id];
+    }
+    const prev = analyzePlay(st.lastPlay.cards, st.level);
+    if (!prev) return null;
+    const beats = allBeats(hand, prev, st.level);
+    return beats.length ? beats[0].map((c) => c.id) : null;
+  }
+
+  async function act(page: Page, action: number[] | null): Promise<void> {
+    const ok = await page.evaluate((a) => {
+      const hooks = (window as any).__GD_TEST_HOOKS__;
+      const api = hooks?.local || hooks?.online;
+      if (!api) return false;
+      return api.act(a === null ? { type: 'pass' } : { type: 'play', ids: a });
+    }, action);
+    expect(ok, `动作未被组件接受: ${action === null ? 'pass' : action.join(',')}`).toBe(true);
+  }
+
+  function assertParity(a: HookSnapshot, b: HookSnapshot, label: string): void {
+    expect(a.uiState, `${label}: 单机 uiState 缺失`).not.toBeNull();
+    expect(b.uiState, `${label}: 联机 uiState 缺失`).not.toBeNull();
+    const la = a.uiState!;
+    const lb = b.uiState!;
+    const diffs = diffSnapshots(snapshot(la), snapshot(lb));
+    expect(diffs, `${label}: 逐字段 diff 非空 → ${diffs.map((d) => `${d.field}: ${d.a} ≠ ${d.b}`).slice(0, 4).join('\n')}`).toEqual([]);
+    // 显式断言核心字段，避免“只比部分字段”的误读
+    expect(la.hands, `${label}: hands`).toEqual(lb.hands);
+    expect(la.current, `${label}: current`).toBe(lb.current);
+    expect(la.lastPlay, `${label}: lastPlay`).toEqual(lb.lastPlay);
+    expect(la.finished, `${label}: finished`).toEqual(lb.finished);
+  }
+
+  test('A12/L3：?popup=gd-ai 与 ?popup=gd-online 经 3 回合相同动作后 GDGameState 逐字段一致', async ({ browser }) => {
+    // 3 回合 × 双端 AI 托管 + 启动 ws 实例，给足真实等待时间；不重试、不跳过、不放宽断言。
+    test.setTimeout(120_000);
+    test.info().annotations.push({
+      type: 'evidence-level',
+      description: 'L3 A12 严格双端 UI 快照 diff：真实组件 + 真实 ws 服务 + 3 回合相同动作序列；非 L1/L2 替代',
+    });
+    const ctxLocal = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const ctxOnline = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    const local = await ctxLocal.newPage();
+    const online = await ctxOnline.newPage();
+    const errors: string[] = [];
+    local.on('pageerror', (e) => errors.push(`local:${e.message}`));
+    online.on('pageerror', (e) => errors.push(`online:${e.message}`));
+
+    try {
+      await local.goto(`${BASE_URL}/?popup=gd-ai&test=1&seed=${SEED}&ai=master`);
+      await online.goto(`${BASE_URL}/?popup=gd-online&test=1`);
+
+      await expect(local.locator('.gd-table.gd3-stage')).toBeVisible({ timeout: 20_000 });
+      await expect(online.locator('.gd-online-card')).toBeVisible({ timeout: 20_000 });
+      // 单人 + 3AI，服务端权威通道；大师难度 mistakeChance=0，双端 AI 决策确定。
+      await online.getByRole('button', { name: '3 个' }).click();
+      await online.getByRole('button', { name: '大师' }).click();
+      await online.getByRole('button', { name: '创建房间' }).click();
+      await expect(online.locator('.gd-room-code b')).toHaveText(/^[A-Z2-9]{6}$/, { timeout: 15_000 });
+      await online.getByRole('button', { name: /开始对局/ }).click();
+      await expect(online.locator('.gd-table.gd3-stage')).toBeVisible({ timeout: 20_000 });
+
+      const s0Local = await waitFor(local, (s) => s.uiState?.current === 0 && s.uiState.phase === 'playing', '单机首手');
+      const s0Online = await waitFor(online, (s) => s.uiState?.current === 0 && s.transport === 'server' && s.uiState.phase === 'playing', '联机首手');
+      expect(s0Online.transport).toBe('server');
+      expect(s0Online.roomCode).toMatch(/^[A-Z2-9]{6}$/);
+      expect(s0Local.seat).toBe(0);
+      expect(s0Online.seat).toBe(0);
+      // 发牌动画结束，DOM 快照才稳定（不是放宽断言）
+      await local.waitForTimeout(1300);
+      await online.waitForTimeout(1300);
+
+      const actions: (number[] | null)[] = [];
+      for (let turn = 1; turn <= 3; turn++) {
+        const beforeLocal = await waitFor(local, (s) => s.uiState?.current === 0 && s.uiState.phase === 'playing', `第${turn}回合单机轮到玩家`);
+        const beforeOnline = await waitFor(online, (s) => s.uiState?.current === 0 && s.uiState.phase === 'playing', `第${turn}回合联机轮到玩家`);
+        assertParity(beforeLocal, beforeOnline, `第${turn}回合-动作前`);
+
+        const beforeFp = stable(beforeLocal.uiState!);
+        const action = chooseAction(beforeLocal.uiState!);
+        actions.push(action);
+        await act(local, action);
+        await act(online, action);
+
+        const afterLocal = await waitFor(
+          local,
+          (s) => s.uiState?.current === 0 && stable(s.uiState) !== beforeFp,
+          `第${turn}回合单机回到玩家`,
+        );
+        const afterOnline = await waitFor(
+          online,
+          (s) => s.uiState?.current === 0 && stable(s.uiState) !== beforeFp,
+          `第${turn}回合联机回到玩家`,
+        );
+        assertParity(afterLocal, afterOnline, `第${turn}回合-动作后`);
+
+        const domLocal = await readDom(local);
+        const domOnline = await readDom(online);
+        expect(domLocal.table, `第${turn}回合单机牌桌`).toBe(true);
+        expect(domOnline.table, `第${turn}回合联机牌桌`).toBe(true);
+        expect(domOnline.handLabels, `第${turn}回合 DOM 手牌`).toEqual(domLocal.handLabels);
+        expect(domOnline.counts, `第${turn}回合 DOM 剩余张数`).toEqual(domLocal.counts);
+        expect(domOnline.turnHint, `第${turn}回合 DOM 轮次提示`).toBe(domLocal.turnHint);
+        console.log(`[L3 turn#${turn}] action=${action === null ? 'pass' : action.join(',')} fields=${SNAPSHOT_FIELDS.length} diffs=0 dom=${domLocal.handLabels.length}张`);
+      }
+
+      expect(actions.filter((a) => a !== null).length).toBeGreaterThanOrEqual(2);
+      expect(errors).toEqual([]);
+      console.log(`[L3 PASS] seed=${SEED} transport=server room=${s0Online.roomCode} turns=3 fields=${SNAPSHOT_FIELDS.length} skipped=0`);
+    } finally {
+      await ctxLocal.close();
+      await ctxOnline.close();
+    }
+  });
 });

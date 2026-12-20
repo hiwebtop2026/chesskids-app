@@ -10,7 +10,8 @@ import {
 } from './components';
 import { useProgressStore } from './store';
 import { isWeChatBrowser } from './utils/wechat';
-import { isImmersive, enterImmersive } from './utils/fullscreen';
+import { isImmersive, enterImmersive, exitFullscreen } from './utils/fullscreen';
+import { isStandaloneMode } from './utils/standalone';
 import { readPopupKind } from './utils/gameWindow';
 
 // 首页轻量化：棋类模块按需懒加载（大幅缩短首屏加载时间，避免"卡在首页加载"）
@@ -226,6 +227,16 @@ const App: React.FC = () => {
   });
   const [skinOpen, setSkinOpen] = useState(false);
   const [selectType, setSelectType] = useState<'chess' | 'card' | null>(null);
+  // standalone 退出的明确文案：exitPopup 写 sessionStorage，整页重载后在此消费一次
+  const [exitNotice, setExitNotice] = useState(false);
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem('gd-exit-notice') === '1') {
+        sessionStorage.removeItem('gd-exit-notice');
+        setExitNotice(true);
+      }
+    } catch { /* 忽略隐私模式 */ }
+  }, []);
   const selectSkin = useCallback((k: SkinKey) => {
     setSkin(k);
     try { localStorage.setItem('app-skin', k); } catch { /* 忽略 */ }
@@ -235,6 +246,8 @@ const App: React.FC = () => {
   const { progress } = useProgressStore();
 
   const tabs = gameType === 'chess' ? CHESS_TABS : gameType === 'xiangqi' ? XIANGQI_TABS : gameType === 'go' ? GO_TABS : gameType === 'gomoku' ? GOMOKU_TABS : GUANDAN_TABS;
+  // 掼蛋对局浮动态：牌桌内已提供可见的 🏠 返回入口，避免同页出现两个 .home-back-btn
+  const isGuandanBattle = gameType === 'guandan' && (activeTab === 'gd-ai' || activeTab === 'gd-online');
 
   /** 启动时检测 URL 参数，自动进入对应联机房间 */
   useEffect(() => {
@@ -271,37 +284,34 @@ const App: React.FC = () => {
     setActiveTab(type === 'chess' ? 'learn' : type === 'xiangqi' ? 'xq-rules' : type === 'go' ? 'go-rules' : type === 'gomoku' ? 'gomoku-rules' : 'gd-rules');
   };
 
-  /** 返回首页（重新选择棋类） */
+  /** 返回首页（重新选择棋类）—— 任何来源的回首页都必须先成对清掉浮动态/沉浸态/真全屏 */
   const goHome = () => {
+    document.body.classList.remove('gd-float-active');
+    try { exitFullscreen(); } catch { /* 忽略：幂等兜底 */ }
     setGameType(null);
     // 清除自动加入的房间，避免返回首页后再进联机时重复加入旧房间
     setAutoRoom(null);
   };
 
   const toggleFullscreen = useCallback(() => {
-    // 沉浸模式优先退出（iOS Safari / Android WebView 等全屏不可用时的兜底）
-    if (isImmersive()) {
-      document.body.classList.remove('ios-immersive');
+    const doc = document as any;
+    const fs = !!document.fullscreenElement || !!doc.webkitFullscreenElement;
+    // 成对清理：iPadOS 可能同时存在 ios-immersive 与 webkit 真全屏，
+    // 不再「沉浸优先 return」，一次点击把两个状态一起退出（D-04 静态风险）。
+    if (isImmersive() || fs) {
+      try { exitFullscreen(); } catch { /* 忽略 */ }
+      setIsFullscreen(false);
       return;
     }
     const onRejected = () => {
       // 全屏被拒绝（iOS Safari/Android WebView 等不支持时）→ 进入沉浸模式兜底
       try { enterImmersive(); } catch { /* 忽略 */ }
     };
-    if (!document.fullscreenElement && !(document as any).webkitFullscreenElement) {
-      const docEl = document.documentElement as any;
-      if (docEl.requestFullscreen) {
-        Promise.resolve(docEl.requestFullscreen()).catch(onRejected);
-      } else if (docEl.webkitRequestFullscreen) {
-        Promise.resolve(docEl.webkitRequestFullscreen()).catch(onRejected);
-      }
-    } else {
-      const doc = document as any;
-      if (doc.exitFullscreen) {
-        Promise.resolve(doc.exitFullscreen()).catch(onRejected);
-      } else if (doc.webkitExitFullscreen) {
-        Promise.resolve(doc.webkitExitFullscreen()).catch(onRejected);
-      }
+    const docEl = document.documentElement as any;
+    if (docEl.requestFullscreen) {
+      Promise.resolve(docEl.requestFullscreen()).catch(onRejected);
+    } else if (docEl.webkitRequestFullscreen) {
+      Promise.resolve(docEl.webkitRequestFullscreen()).catch(onRejected);
     }
   }, []);
 
@@ -325,11 +335,22 @@ const App: React.FC = () => {
   const popupKind = readPopupKind();
   if (popupKind) {
     const exitPopup = () => {
-      // 脚本打开的窗口可直接关闭；被浏览器拒绝时回退到主站首页
-      window.close();
+      // 与站内退出共用同一套清理：浮动态 / 沉浸 / 真全屏先归零再导航
+      document.body.classList.remove('gd-float-active');
+      try { exitFullscreen(); } catch { /* 忽略 */ }
       const url = new URL(window.location.href);
       url.searchParams.delete('popup');
-      window.setTimeout(() => window.location.replace(url.toString()), 150);
+      const target = url.toString();
+      if (isStandaloneMode()) {
+        // 主屏图标启动不是脚本打开的窗口：window.close() 语义误导且通常无效。
+        // 直接原地回首页，并留一条明确文案；不再依赖 150ms 竞态。
+        try { sessionStorage.setItem('gd-exit-notice', '1'); } catch { /* 忽略 */ }
+        window.location.replace(target);
+        return;
+      }
+      // 普通网页 / 脚本窗口：先尝试关闭；被拒立即 replace，去掉 150ms 竞态
+      try { window.close(); } catch { /* 忽略 */ }
+      window.location.replace(target);
     };
     return (
       <div className={`app skin-${skin} gd-popup-root`}>
@@ -418,6 +439,13 @@ const App: React.FC = () => {
             <UserProfile progress={progress} compact />
           </div>
         </header>
+
+        {exitNotice && (
+          <div className="gd-exit-notice" role="status">
+            <span>🏠 已返回首页</span>
+            <button type="button" onClick={() => setExitNotice(false)} aria-label="关闭提示">✕</button>
+          </div>
+        )}
 
         {isNational && (
           <div className="national-banner" role="banner">
@@ -572,15 +600,17 @@ const App: React.FC = () => {
           </span>
         </div>
         <div className="header-right">
-          {/* 返回首页选择棋类 */}
-          <button
-            className="home-back-btn"
-            onClick={goHome}
-            title="返回首页重新选择棋类"
-            aria-label="返回首页"
-          >
-            🏠 首页
-          </button>
+          {/* 返回首页选择棋类（掼蛋对局由牌桌内可见入口承担，此处不重复渲染） */}
+          {!isGuandanBattle && (
+            <button
+              className="home-back-btn"
+              onClick={goHome}
+              title="返回首页重新选择棋类"
+              aria-label="返回首页"
+            >
+              🏠 首页
+            </button>
+          )}
           <button
             className="skin-toggle"
             onClick={() => setSkinOpen(true)}
