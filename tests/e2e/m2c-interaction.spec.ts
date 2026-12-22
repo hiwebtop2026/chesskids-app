@@ -11,16 +11,17 @@
  * 运行：npx playwright test tests/e2e/m2c-interaction.spec.ts --reporter=line
  * 前置：dev server 常驻 127.0.0.1:3000（vite.config.ts）；不放 tests/guandan/（会被 Vitest 误收集）。
  *
- * 测试手法（不改 src/）：
+ * 测试手法（B-NEW-1 修复后；不改产品玩法逻辑）：
  *  1) addInitScript 固定 Math.random=0.3 → gdNewGame 洗牌与先手确定（first=Math.floor(0.3*4)=1），
  *     并把 AI 思考定时器（520~899ms，GuandanGame.tsx AI effect）门控到 window.__gd 队列，
  *     由测试显式 flush；同时联机侧门控 15s 倒计时 setInterval。仅控制时钟/随机源，不改产品逻辑。
- *  2) 通过 React FiberRoot（#root 的 __reactContainer$ → stateNode.current）只读遍历
- *     GuandanGame / GuandanOnlineGame 的 hooks 链，取 game / selected / recordRef / useGdHint cycleRef，
- *     用真实状态断言「current 不推进 / 无新回合记录 / 选中清空或保留」。
- *  3) 通过 useState 的 queue.dispatch 注入可达但难自然复现的局面（等价 DOM 注入），
- *     局面由 /src/engine/guandan/room.ts 的 gdNewGame 以同一 rng 重建，保证与产品状态同构；
- *     按钮/选中/提示一律走真实 DOM 点击。
+ *  2) 通过 DEV 门控的 window.__GD_TEST_HOOKS__.local/online.getDebug() 按名称读取
+ *     game / selected / recordRef，用真实状态断言「current 不推进 / 无新回合记录 / 选中清空或保留」；
+ *     useGdHint 的 cycleRef 用形状匹配唯一 { key, idx, beats } ref 链读取。**不再使用 hook 硬编码序号**，
+ *     因而对 M3 及后续新增 hook 导致的链位移免疫。
+ *  3) 通过同一 DEV 钩子的 inject() 注入可达但难自然复现的局面（等价原 queue.dispatch 注入），
+ *     局面由 gdNewGame 以同一 rng 重建，保证与产品状态同构；按钮/选中/提示一律走真实 DOM 点击。
+ *     DEV 钩子仅存在于 import.meta.env.DEV 分支，生产构建摇树后不进入 dist。
  *  4) 期望值（beats 序列、key、最小单张）由浏览器动态 import selection.ts 的纯函数给出，
  *     C9–C11 的纯函数层已由 m2c-hint-cycle.spec.ts 锁定，本文件验证的是组件层绑定。
  *
@@ -102,153 +103,144 @@ async function openOnline(page: Page) {
   await expect(page.locator('.gd-online-card')).toBeVisible({ timeout: 20_000 });
 }
 
-/** 只读遍历 FiberRoot 当前树，找到指定函数组件的 hook 链 */
-const FIBER_WALK = `
+// ----------------------------------------------------------------------
+// B-NEW-1 修复：状态读取与局面注入改用 DEV 测试钩子的稳定命名接口
+// ----------------------------------------------------------------------
+// 原夹具按 Fiber hook 硬编码序号（hooks[0]/[1]/[13]/[35] 等）取内部状态，
+// M3 退出 UX 新增 useLayoutEffect / useEffect / handleExit 后 hook 链位移导致 C16① 报错。
+// 现改为：game / selected / record / status / mySeat 由 __GD_TEST_HOOKS__ 的
+// getDebug() 按名称读取；局面注入由 DEV 门控的 inject() 完成（同一 rng 重建 gdNewGame）；
+// 唯一无法从组件直接暴露的 useGdHint cycleRef 采用「形状匹配」找唯一
+// { key, idx, beats } ref 链，不使用任何序号，因而对未来 hook 链增删免疫。
+// 断言语义、用例数量与 DOM 真实点击路径完全不变。
+
+/** 形状匹配唯一 cycleRef（useGdHint 的 {key, idx, beats}），不依赖 hook 序号 */
+const FIND_CYCLE = `
   const root = document.getElementById('root');
-  const hostFiber = root[Object.keys(root).find(k => k.startsWith('__reactContainer$'))];
-  let cur = hostFiber.stateNode.current, comp = null;
+  if (!root) return null;
+  const rk = Object.keys(root).find(k => k.startsWith('__reactContainer$'));
+  if (!rk) return null;
+  let cur = root[rk].stateNode.current, comp = null;
   const walk = (n, d) => {
-    if (!n || d > 40 || comp) return;
-    if (n.tag === 0 && n.type && n.type.name === COMPONENT) { comp = n; return; }
+    if (!n || d > 60 || comp) return;
+    if (n.tag === 0 && n.type && n.type.name === name) { comp = n; return; }
     walk(n.child, d + 1); walk(n.sibling, d + 1);
   };
   walk(cur, 0);
   if (!comp) return null;
-  const hooks = []; let h = comp.memoizedState, i = 0;
-  while (h && i++ < 300) { hooks.push(h); h = h.next; }
+  let h = comp.memoizedState, i = 0;
+  while (h && i++ < 300) {
+    const m = h.memoizedState;
+    const c = m && typeof m === 'object' && 'current' in m ? m.current : null;
+    if (c && typeof c === 'object' && !Array.isArray(c)
+        && 'key' in c && 'idx' in c && 'beats' in c) {
+      return { key: c.key, idx: c.idx, beats: c.beats };
+    }
+    h = h.next;
+  }
+  return null;
 `;
 
-// ----------------------------------------------------------------------
-// 浏览器内执行的读取器（作为字符串注入，避免 Playwright 序列化限制）
-// ----------------------------------------------------------------------
-
-const AI_READ = `${FIBER_WALK.replace('COMPONENT', "'GuandanGame'")}
-  const g = hooks[0].memoizedState;
-  const sel = hooks[1].memoizedState;
-  const rec = hooks[13].memoizedState.current;
-  const cyc = hooks[35].memoizedState.current;
-  const sorted = [...g.hands[0]].sort((a, b) => {
-    const va = core.cardVal(a, g.level), vb = core.cardVal(b, g.level);
-    if (va !== vb) return vb - va;
-    if (a.k !== undefined && b.k !== undefined) return b.k - a.k;
-    return a.s < b.s ? -1 : 1;
-  }).map(c => c.id);
-  const q = (s) => document.querySelector(s);
-  const menuHint = [...document.querySelectorAll('.gd-menu-btn')].find(b => b.textContent.includes('提示'));
-  return {
-    game: {
-      current: g.current, level: g.level, phase: g.phase, roundId: g.roundId,
-      finished: [...g.finished], lastPlayBy: g.lastPlayBy,
-      lastPlay: g.lastPlay ? { player: g.lastPlay.player, cards: g.lastPlay.cards.map(c => c.id) } : null,
-      roundPlays: g.roundPlays.map(p => ({ player: p.player, cards: p.cards.map(c => c.id), roundId: p.roundId })),
-      hands: g.hands.map(h => h.map(c => c.id)),
-    },
-    selected: [...sel],
-    record: rec.map(m => ({ round: m.round, player: m.player, action: m.action, type: m.type })),
-    cycle: { key: cyc.key, idx: cyc.idx, beats: cyc.beats },
-    sortedHandIds: sorted,
-    dom: {
-      selectedCount: document.querySelectorAll('.gd-hand .gd-card.gd-selected').length,
-      handCount: document.querySelectorAll('.gd-hand .gd-card').length,
-      playDisabled: q('.gd-btn-play')?.disabled ?? null,
-      hintDisabled: q('.gd-btn-hint')?.disabled ?? null,
-      passDisabled: q('.gd-btn-pass')?.disabled ?? null,
-      menuHintDisabled: menuHint ? menuHint.disabled : null,
-      chipText: q('.gd-sel-chip')?.textContent ?? null,
-      chipBad: q('.gd-sel-chip')?.classList.contains('gd-sel-bad') ?? null,
-      turnHint: q('.gd-turn-hint')?.textContent ?? null,
-      southCards: document.querySelectorAll('.gd-play-south .gd-mini-card').length,
-      southHands: document.querySelectorAll('.gd-play-south .gd-play-hand').length,
-      shake: !!q('.gd-actions.gd-shake'),
-      watching: q('.gd-table')?.classList.contains('gd-watching') ?? null,
-    },
-  };
-`;
-
+/** 读取单机组件状态 + DOM（状态取 DEV 稳定接口，DOM 仍为真实可见断言） */
 async function readAi(page: Page): Promise<any> {
   return page.evaluate(async (src) => {
+    // eslint-disable-next-line no-new-func
+    const findCycle: any = new Function('name', src);
+    const api = (window as any).__GD_TEST_HOOKS__?.local;
+    if (!api?.getDebug) throw new Error('DEV 测试钩子 local.getDebug 未安装');
+    const d = api.getDebug();
+    const g = d.state;
+    if (!g) throw new Error('单机 game 状态为空');
+    const cyc = findCycle('GuandanGame');
+    if (!cyc) throw new Error('单机 useGdHint cycleRef 未找到');
     const core = await import('/src/engine/guandan/core.ts');
-    // eslint-disable-next-line no-new-func
-    return new Function('core', src)(core);
-  }, AI_READ);
-}
-
-const ONLINE_READ = `${FIBER_WALK.replace('COMPONENT', "'GuandanOnlineGame'")}
-  const g = hooks[13].memoizedState;
-  const sel = hooks[19].memoizedState;
-  const cyc = hooks.find(h => h.memoizedState && typeof h.memoizedState === 'object'
-    && !Array.isArray(h.memoizedState) && 'current' in h.memoizedState
-    && h.memoizedState.current && typeof h.memoizedState.current === 'object'
-    && 'key' in h.memoizedState.current && 'idx' in h.memoizedState.current && 'beats' in h.memoizedState.current);
-  const q = (s) => document.querySelector(s);
-  return {
-    status: hooks[11].memoizedState, mySeat: hooks[16].memoizedState,
-    game: g ? { current: g.current, level: g.level, phase: g.phase, roundId: g.roundId,
-      lastPlay: g.lastPlay ? { player: g.lastPlay.player, cards: g.lastPlay.cards.map(c => c.id) } : null,
-      lastPlayBy: g.lastPlayBy, roundPlays: g.roundPlays.length,
-      hands: g.hands.map(h => h.map(c => c.id)) } : null,
-    selected: [...sel],
-    cycle: cyc ? { key: cyc.memoizedState.current.key, idx: cyc.memoizedState.current.idx,
-      beats: cyc.memoizedState.current.beats } : null,
-    dom: {
-      selectedCount: document.querySelectorAll('.gd-hand .gd-card.gd-selected').length,
-      playDisabled: q('.gd-btn-play')?.disabled ?? null,
-      hintDisabled: q('.gd-btn-hint')?.disabled ?? null,
-      passDisabled: q('.gd-btn-pass')?.disabled ?? null,
-      chipText: q('.gd-sel-chip')?.textContent ?? null,
-      chipBad: q('.gd-sel-chip')?.classList.contains('gd-sel-bad') ?? null,
-      turnHint: q('.gd-turn-hint')?.textContent ?? null,
-    },
-  };
-`;
-
-async function readOnline(page: Page): Promise<any> {
-  return page.evaluate(async (src) => {
-    // eslint-disable-next-line no-new-func
-    return new Function(src)();
-  }, ONLINE_READ);
-}
-
-/** 注入单机 game / selected：以同一 rng 重建 gdNewGame，再叠加 patch（不碰产品源码） */
-async function injectAi(page: Page, patch: Record<string, any> = {}, selected: number[] = []) {
-  await page.evaluate(async ({ patch, selected, names, rng }) => {
-    const root = document.getElementById('root');
-    const hostFiber = root[Object.keys(root).find(k => k.startsWith('__reactContainer$'))];
-    let cur = hostFiber.stateNode.current, comp = null;
-    const walk = (n: any, d: number): void => {
-      if (!n || d > 40 || comp) return;
-      if (n.tag === 0 && n.type && n.type.name === 'GuandanGame') { comp = n; return; }
-      walk(n.child, d + 1); walk(n.sibling, d + 1);
+    const sorted = [...g.hands[0]].sort((a: any, b: any) => {
+      const va = core.cardVal(a, g.level), vb = core.cardVal(b, g.level);
+      if (va !== vb) return vb - va;
+      if (a.k !== undefined && b.k !== undefined) return b.k - a.k;
+      return a.s < b.s ? -1 : 1;
+    }).map((c: any) => c.id);
+    const q = (s: string) => document.querySelector(s);
+    const menuHint = [...document.querySelectorAll('.gd-menu-btn')].find(b => (b.textContent || '').includes('提示'));
+    return {
+      game: {
+        current: g.current, level: g.level, phase: g.phase, roundId: g.roundId,
+        finished: [...g.finished], lastPlayBy: g.lastPlayBy,
+        lastPlay: g.lastPlay ? { player: g.lastPlay.player, cards: g.lastPlay.cards.map((c: any) => c.id) } : null,
+        roundPlays: g.roundPlays.map((p: any) => ({ player: p.player, cards: p.cards.map((c: any) => c.id), roundId: p.roundId })),
+        hands: g.hands.map((h: any[]) => h.map((c: any) => c.id)),
+      },
+      selected: [...d.selected],
+      record: d.record,
+      cycle: { key: cyc.key, idx: cyc.idx, beats: cyc.beats },
+      sortedHandIds: sorted,
+      dom: {
+        selectedCount: document.querySelectorAll('.gd-hand .gd-card.gd-selected').length,
+        handCount: document.querySelectorAll('.gd-hand .gd-card').length,
+        playDisabled: (q('.gd-btn-play') as HTMLButtonElement | null)?.disabled ?? null,
+        hintDisabled: (q('.gd-btn-hint') as HTMLButtonElement | null)?.disabled ?? null,
+        passDisabled: (q('.gd-btn-pass') as HTMLButtonElement | null)?.disabled ?? null,
+        menuHintDisabled: menuHint ? (menuHint as HTMLButtonElement).disabled : null,
+        chipText: q('.gd-sel-chip')?.textContent ?? null,
+        chipBad: q('.gd-sel-chip')?.classList.contains('gd-sel-bad') ?? null,
+        turnHint: q('.gd-turn-hint')?.textContent ?? null,
+        southCards: document.querySelectorAll('.gd-play-south .gd-mini-card').length,
+        southHands: document.querySelectorAll('.gd-play-south .gd-play-hand').length,
+        shake: !!q('.gd-actions.gd-shake'),
+        watching: q('.gd-table')?.classList.contains('gd-watching') ?? null,
+      },
     };
-    walk(cur, 0);
-    const hooks: any[] = []; let h = comp.memoizedState, i = 0;
-    while (h && i++ < 50) { hooks.push(h); h = h.next; }
-    const room = await import('/src/engine/guandan/room.ts');
-    const base = room.gdNewGame(2, names, 1, 0, null, () => rng);
-    const g = { ...base, ...patch };
-    hooks[0].queue.dispatch(g);
-    hooks[1].queue.dispatch(selected);
+  }, FIND_CYCLE);
+}
+
+/** 读取联机组件状态 + DOM（同上，稳定命名接口） */
+async function readOnline(page: Page): Promise<any> {
+  return page.evaluate((src) => {
+    // eslint-disable-next-line no-new-func
+    const findCycle: any = new Function('name', src);
+    const api = (window as any).__GD_TEST_HOOKS__?.online;
+    if (!api?.getDebug) throw new Error('DEV 测试钩子 online.getDebug 未安装');
+    const d = api.getDebug();
+    const g = d.state;
+    const q = (s: string) => document.querySelector(s);
+    return {
+      status: d.status, mySeat: d.mySeat,
+      game: g ? { current: g.current, level: g.level, phase: g.phase, roundId: g.roundId,
+        lastPlay: g.lastPlay ? { player: g.lastPlay.player, cards: g.lastPlay.cards.map((c: any) => c.id) } : null,
+        lastPlayBy: g.lastPlayBy, roundPlays: g.roundPlays.length,
+        hands: g.hands.map((h: any[]) => h.map((c: any) => c.id)) } : null,
+      selected: [...d.selected],
+      cycle: findCycle('GuandanOnlineGame'),
+      dom: {
+        selectedCount: document.querySelectorAll('.gd-hand .gd-card.gd-selected').length,
+        playDisabled: (q('.gd-btn-play') as HTMLButtonElement | null)?.disabled ?? null,
+        hintDisabled: (q('.gd-btn-hint') as HTMLButtonElement | null)?.disabled ?? null,
+        passDisabled: (q('.gd-btn-pass') as HTMLButtonElement | null)?.disabled ?? null,
+        chipText: q('.gd-sel-chip')?.textContent ?? null,
+        chipBad: q('.gd-sel-chip')?.classList.contains('gd-sel-bad') ?? null,
+        turnHint: q('.gd-turn-hint')?.textContent ?? null,
+      },
+    };
+  }, FIND_CYCLE);
+}
+
+/** 注入单机 game / selected：DEV 钩子按同一 rng 重建 gdNewGame 再叠加 patch（不碰产品源码） */
+async function injectAi(page: Page, patch: Record<string, any> = {}, selected: number[] = []) {
+  await page.evaluate(({ patch, selected, names, rng }) => {
+    const api = (window as any).__GD_TEST_HOOKS__?.local;
+    if (!api?.inject) throw new Error('DEV 测试钩子 local.inject 未安装');
+    api.inject({ patch, selected, names, rng });
   }, { patch, selected, names: NAMES, rng: RNG });
   await page.waitForTimeout(120);
 }
 
 /** 注入联机 status/game/selected（跳过真实建房/信令；render 与 disabled 绑定仍是产品逻辑） */
 async function injectOnline(page: Page, patch: Record<string, any> = {}, selected: number[] = []) {
-  await page.evaluate(async ({ patch, selected, rng }) => {
-    const card = document.querySelector('.gd-online-card') || document.querySelector('.gd3-stage.gd-table');
-    let f: any = card[Object.keys(card).find(k => k.startsWith('__reactFiber$'))];
-    while (f && !(f.tag === 0 && f.type?.name === 'GuandanOnlineGame')) f = f.return;
-    const hooks: any[] = []; let h = f.memoizedState, i = 0;
-    while (h && i++ < 300) { hooks.push(h); h = h.next; }
-    const room = await import('/src/engine/guandan/room.ts');
-    const base = room.gdNewGame(2, ['房主', '', '', ''], 1, 0, null, () => rng);
-    hooks[35].queue.dispatch('host');
-    hooks[12].queue.dispatch(['房主', '', '', '']);
-    hooks[4].queue.dispatch('p2p');
-    hooks[13].queue.dispatch({ ...base, ...patch });
-    hooks[11].queue.dispatch('playing');
-    hooks[19].queue.dispatch(selected);
-  }, { patch, selected, rng: RNG });
+  await page.evaluate(({ patch, selected, names, rng }) => {
+    const api = (window as any).__GD_TEST_HOOKS__?.online;
+    if (!api?.inject) throw new Error('DEV 测试钩子 online.inject 未安装');
+    api.inject({ patch, selected, names, rng });
+  }, { patch, selected, names: ['房主', '', '', ''], rng: RNG });
   await page.waitForTimeout(150);
 }
 

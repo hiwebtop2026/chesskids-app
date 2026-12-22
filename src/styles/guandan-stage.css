@@ -1566,3 +1566,139 @@
     padding-bottom: calc(8px + env(safe-area-inset-bottom)) !important;
   }
 }
+
+/* ==========================================================================
+   ENG-GD-M3-SORT-LAYOUT：理牌牌墙视觉优化（腾讯大掼蛋参考对齐）
+   --------------------------------------------------------------------------
+   目标：① 单张牌明显放大；② 左上角点数/花色放大到叠塔时一眼可读；
+         ③ 组内叠压露出约 43% 牌面、组间距收紧，牌墙紧凑铺满可用宽度。
+   约束：纯 CSS，不改 DOM / 玩法 / 测试断言；沿用既有居中与可滚动策略
+         （align-content: safe center + overflow-x:auto），避免理牌后不居中。
+   实现说明：矮屏（max-height:520px）保留既有「组内横向叠压」方案——该方案是
+         :1490-1548 为修 812×375 手牌坞 1149px 溢出而引入，改回纵向叠塔会
+         抬高手牌坞并挤压出牌区；矮屏只放大牌面/角标并降低横向叠压率。
+   本段置于文件末尾，统一覆盖上文散落在各断点里的理牌组旧值；所有断点只调
+   --gd-group-card-w 一个变量，叠压量由牌宽按比例推导，避免再次出现数值漂移。
+   ========================================================================== */
+.gd3-stage.gd-table {
+  /* 理牌组牌宽：横屏大牌面；竖屏由下方断点收敛 */
+  --gd-group-card-w: clamp(56px, 5.2vw, 78px);
+  /* 纵向叠压：牌高=牌宽*1.4，露出约 43% 牌高（含点数角标）；
+     再收紧会让 6 张组（顺子/炸弹+配牌）超出 42vh 手牌坞上限被裁 */
+  --gd-group-overlap-y: calc(var(--gd-group-card-w) * -0.8);
+  /* 矮屏横向叠压：露出约 43% 牌宽，保证左上角点数完整可读 */
+  --gd-group-overlap-x: calc(var(--gd-group-card-w) * -0.57);
+}
+
+/* 宽屏：一组一塔、横向排成单排并底部对齐，贴合参考图的整排牌墙；
+   内容超宽时 safe center 退化为 flex-start + overflow-x:auto，仍可滚动看全 */
+.gd3-stage .gd-hand.gd-hand-grouped {
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  align-content: normal !important;
+  align-items: flex-end !important;
+  justify-content: center !important;
+  justify-content: safe center !important;
+  gap: 7px !important;
+  /* 给选中牌上抬留空间；上限 42vh 下仍容得下最高叠塔 */
+  padding-top: 12px !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+}
+.gd3-stage .gd-hand-group .gd-card.gd-selected { --gd-lift: -8px; }
+.gd3-stage .gd-hand-group { gap: 3px; }
+.gd3-stage .gd-hand-group-cards > .gd-card {
+  width: var(--gd-group-card-w) !important;
+  border-radius: 9px !important;
+}
+.gd3-stage .gd-hand-group-cards > .gd-card + .gd-card {
+  margin-top: var(--gd-group-overlap-y) !important;
+  margin-left: 0 !important;
+}
+.gd3-stage .gd-hand-group .gd-corner-tl { top: 5px; left: 5px; }
+.gd3-stage .gd-hand-group .gd-card-rank {
+  font-size: max(15px, calc(var(--gd-group-card-w) * 0.29)) !important;
+}
+.gd3-stage .gd-hand-group .gd-card-suit {
+  font-size: max(11px, calc(var(--gd-group-card-w) * 0.21)) !important;
+}
+.gd3-stage .gd-hand-group .gd-card-center {
+  font-size: calc(var(--gd-group-card-w) * 0.5) !important;
+}
+.gd3-stage .gd-hand-group-label,
+.gd3-stage .gd-hand-group > span {
+  padding: 2px 10px !important;
+  font-size: 12px !important;
+  line-height: 1.35 !important;
+}
+
+/* 竖屏手机：纵向叠塔，牌面在可用宽度内尽量放大 */
+@media (max-width: 640px) {
+  .gd3-stage.gd-table { --gd-group-card-w: clamp(42px, 11.3vw, 48px); }
+  /* 窄屏单排放不下全部组：回到纵向多列换行，保证所有牌可见且居中 */
+  .gd3-stage .gd-hand.gd-hand-grouped {
+    flex-direction: column !important;
+    flex-wrap: wrap !important;
+    align-content: center !important;
+    align-content: safe center !important;
+    gap: 6px 5px !important;
+  }
+  .gd3-stage .gd-hand-group-label,
+  .gd3-stage .gd-hand-group > span {
+    padding: 1px 6px !important;
+    font-size: 11px !important;
+  }
+}
+
+/* 400px 以下：列宽由标签决定，收紧标签与列距，避免多组时横向溢出 */
+@media (max-width: 400px) {
+  .gd3-stage .gd-hand.gd-hand-grouped { gap: 5px 4px !important; }
+  .gd3-stage .gd-hand-group-label,
+  .gd3-stage .gd-hand-group > span {
+    padding: 1px 5px !important;
+    font-size: 10.5px !important;
+  }
+}
+/* 380px 以下：牌宽再收一档，保证 10~11 组时整排仍可放下 */
+@media (max-width: 380px) {
+  .gd3-stage.gd-table { --gd-group-card-w: 40px; }
+}
+/* 极窄屏（320~360）：继续收敛列宽 */
+@media (max-width: 360px) {
+  .gd3-stage.gd-table { --gd-group-card-w: 38px; }
+  .gd3-stage .gd-hand-grouped { gap: 5px 4px !important; }
+  .gd3-stage .gd-hand-group-label,
+  .gd3-stage .gd-hand-group > span {
+    padding: 1px 5px !important;
+    font-size: 10px !important;
+  }
+}
+
+/* 矮屏（含 812×375 横屏）：保留横向叠压，牌面/角标放大、叠压率降低 */
+@media (max-height: 520px) {
+  /* 40px 牌宽 + 4px 组距：常规 10~11 组可整排铺进 812px；
+     极端 12+ 组（散牌多）按既有策略退化为横向滚动，不裁切牌面 */
+  .gd3-stage.gd-table { --gd-group-card-w: 40px; }
+  /* 选择器需带上 .gd-hand 以匹配 :1516 的三类 specificity，否则 padding/max-height 会被旧值压回 */
+  .gd3-stage .gd-hand.gd-hand-grouped {
+    /* 矮屏（含窄屏横屏）必须保持单排，否则又回到列式竖直堆叠的高度溢出 */
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-content: normal !important;
+    gap: 4px !important;
+    /* 上限由 96px 放宽到 104px（远低于纵向叠塔所需的 ~170px），
+       给放大后的牌面与选中牌上抬留出空间，避免被 overflow:hidden 裁掉 */
+    max-height: 104px !important;
+    padding-top: 12px !important;
+  }
+  .gd3-stage .gd-hand-group-cards > .gd-card + .gd-card {
+    margin-top: 0 !important;
+    margin-left: var(--gd-group-overlap-x) !important;
+  }
+  .gd3-stage .gd-hand-group .gd-card.gd-selected { --gd-lift: -8px; }
+  .gd3-stage .gd-hand-group-label,
+  .gd3-stage .gd-hand-group > span {
+    padding: 0 4px !important;
+    font-size: 10px !important;
+  }
+}
