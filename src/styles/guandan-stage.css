@@ -1702,3 +1702,64 @@
     font-size: 10px !important;
   }
 }
+
+/* ================= M3 U6/U7 对局内反馈闭环（追加式独立段，不改既有 !important 行） ================= */
+/* U6 单机「提示」无可压牌时的短提示（2s 自动消失，位于操作区提示条下方） */
+.gd3-stage .gd-hint-msg {
+  flex-basis: 100%;
+  text-align: center;
+  font-size: 12px;
+  color: #ffd54f;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+/* U7 局内规则速查弹层：覆盖棋盘且不中断牌局，层级高于 ☰ 菜单面板（72） */
+.gd3-stage .gd-rules-overlay {
+  z-index: 80;
+}
+.gd3-stage .gd-rules-card {
+  position: relative;
+  max-width: min(520px, 92vw);
+  width: 100%;
+  max-height: 84%;
+  overflow-y: auto;
+  text-align: left;
+  padding: 20px 22px 18px;
+}
+.gd3-stage .gd-rules-card h2 {
+  margin: 0 30px 12px 0;
+  font-size: 18px;
+}
+.gd3-stage .gd-rules-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(90, 58, 28, 0.1);
+  color: #5a3a1c;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.gd3-stage .gd-rules-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.gd3-stage .gd-rules-sec {
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(138, 106, 64, 0.22);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.gd3-stage .gd-rules-sec p {
+  margin: 4px 0 0;
+}
+.gd3-stage .gd-rules-card .gd-overlay-btns {
+  display: flex;
+  justify-content: center;
+}
