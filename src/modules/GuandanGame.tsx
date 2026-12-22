@@ -397,12 +397,31 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
         doPlay(cards);
         return true;
       },
+      // DEV-only 稳定调试接口：按名称读取组件状态，替代测试里按 Fiber hook 序号取值，
+      // 使 C9–C16 夹具对后续 hook 链增删免疫；生产构建整段被摇树，不进入 dist。
+      getDebug: () => ({
+        state: game ? gdClone(game) : null,
+        selected: [...selected],
+        record: recordRef.current.map((m) => ({
+          round: m.round, player: m.player, action: m.action, type: m.type,
+        })),
+      }),
+      // DEV-only 局面注入：与测试原先的 queue.dispatch 等价（同一 rng 重建 gdNewGame），
+      // 只调既有 setState，不改玩法逻辑、不改回合引擎。
+      inject: ({ patch, selected: ids, names, rng }: {
+        patch: Record<string, unknown>; selected: number[]; names: string[]; rng: number;
+      }) => {
+        const base = gdNewGame(2, names, 1, 0, null, () => rng);
+        setGame({ ...base, ...patch } as GDGameState);
+        setSelected(ids);
+        return true;
+      },
     };
     window.__GD_TEST_HOOKS__ = { ...(window.__GD_TEST_HOOKS__ || {}), local: api };
     return () => {
       if (window.__GD_TEST_HOOKS__) delete window.__GD_TEST_HOOKS__.local;
     };
-  }, [game, doPlay, doPass]);
+  }, [game, selected, doPlay, doPass]);
 
   // 一键理牌：首次点击保存原始顺序快照（供"恢复"还原），再点切换理牌方案
   const doOneKeySort = useCallback(() => {
