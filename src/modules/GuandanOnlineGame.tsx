@@ -158,6 +158,7 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
   const [sortMode, setSortMode] = useState<'rank' | 'grouped'>('rank');
   const [sortScheme, setSortScheme] = useState(0); // 0~3 四套理牌方案循环切换
   const [notice, setNotice] = useState('');
+  const [showRules, setShowRules] = useState(false);
   const [errorDetail, setErrorDetail] = useState('');
   const [copied, setCopied] = useState(false);
   // 出牌倒计时：轮到玩家时 15 秒内必须出牌，超时自动出最小牌
@@ -906,6 +907,29 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     return () => document.removeEventListener('pointerdown', unlock);
   }, []);
 
+  // U3 轮到我时补听觉提示（边沿触发，首挂载不响）
+  const prevTurnRef = useRef(isMyTurn);
+  useEffect(() => {
+    if (isMyTurn && !prevTurnRef.current) {
+      try { playGdSfx('turn'); } catch { /* 音效失败不影响游戏 */ }
+    }
+    prevTurnRef.current = isMyTurn;
+  }, [isMyTurn]);
+
+  // U3 联机倒计时最后 5 秒补滴答音效（独立 useEffect，不在 setCountdown updater 内做副作用）
+  useEffect(() => {
+    if (isMyTurn && countdown > 0 && countdown <= 5) {
+      try { playGdSfx('tick'); } catch { /* 音效失败不影响游戏 */ }
+    }
+  }, [countdown, isMyTurn]);
+
+  // U5 联机 notice 自动清除（错误类 6s / 普通 3.5s；仅 JS，不动样式）
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(''), /⚠|失败|中断|占用/.test(notice) ? 6000 : 3500);
+    return () => clearTimeout(t);
+  }, [notice]);
+
   // 对手（含 AI 补位）思考中提示
   useEffect(() => {
     if (!game || game.phase !== 'playing' || game.current === mySeat) { setThinkingSeat(null); return; }
@@ -948,6 +972,11 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     if (tableRef.current) {
       try { playGdBombEffect(tableRef.current, info.type, last.cards); } catch { /* 特效失败不影响游戏 */ }
     }
+    // U2 炸弹 / 同花顺 / 王炸补音效与震动（与视觉特效同 key 去重）
+    try {
+      playGdSfx('bomb');
+      gdVibrate(info.type === 'ROCKET' ? [40, 30, 60, 30, 80] : [24, 40, 36]);
+    } catch { /* 音画失败不影响游戏 */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [game?.roundPlays, game?.phase]);
 
@@ -1005,13 +1034,22 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
         let min = beats[0];
         for (const b of beats) if (cardVal(b[0], game.level) < cardVal(min[0], game.level)) min = b;
         doPlay(min);
+        // U4 超时自动出牌补说明（放在 doPlay 之后，避免被其内部清空覆盖）
+        setNotice('⏱ 超时，已自动出最小牌');
+        try { gdVibrate(20); } catch { /* 震动失败不影响游戏 */ }
         return;
       }
       doPass();
+      // U4 超时自动过牌补说明
+      setNotice('⏱ 超时，已自动过牌');
+      try { gdVibrate(20); } catch { /* 震动失败不影响游戏 */ }
     } else {
       let min = myHand[0];
       for (const c of myHand) if (cardVal(c, game.level) < cardVal(min, game.level)) min = c;
       doPlay([min]);
+      // U4 无上家时超时自动出最小单张
+      setNotice('⏱ 超时，已自动出最小牌');
+      try { gdVibrate(20); } catch { /* 震动失败不影响游戏 */ }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [game, isMyTurn, myHand, game?.lastPlay]);
@@ -1125,7 +1163,7 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
   }, [game, selected, players, mySeat, transport, roomCode, status, role, doPlay, doPass]);
 
   // 连续点击提示：与单机共用 selection.ts 纯函数核 + useGdHint（候选枚举统一 core.allBeats）
-  const { applyHint } = useGdHint({
+  const { applyHint: applyHintBase } = useGdHint({
     hand: myHand,
     level: game?.level ?? 2,
     lastPlay: game?.lastPlay ?? null,
@@ -1287,6 +1325,31 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
   const canPlay = canPlayRules && isMyTurn;
   const selText = selectionText(selectedCards.length, selInfo, selBeats, describePlay);
   const canPass = isMyTurn && !!game?.lastPlay;
+  // U1 手牌里是否真的存在可压过上家的牌（与 canPlay 区分：canPlay 空选恒 false）
+  const hasBeat = useMemo(
+    () => (!game?.lastPlay || !prevInfo)
+      ? true
+      : allBeats(myHand, prevInfo, game.level).length > 0,
+    [game?.lastPlay, game?.level, myHand, prevInfo],
+  );
+  // U7 选中但非法时的短原因（保留既有「没有牌大过上家」子串）
+  const illegalReason = useMemo(() => {
+    if (!prevInfo) return '';
+    if (prevInfo.type === 'BOMB' || prevInfo.type === 'STRAIGHT_FLUSH' || prevInfo.type === 'ROCKET') {
+      return '（只有更大的炸弹、同花顺或王炸可压）';
+    }
+    return '（需同牌型同张数且点数更大）';
+  }, [prevInfo]);
+  // U6 提示无可压牌时补反馈；不改 useGdHint / nextHintSelection 返回结构
+  const applyHint = () => {
+    if (!isMyTurn) return;
+    if (game?.lastPlay && prevInfo && allBeats(myHand, prevInfo, game.level).length === 0) {
+      try { playGdSfx('pass'); } catch { /* 音效失败不影响游戏 */ }
+      setNotice('没有可压的牌，可点"不出"');
+      return;
+    }
+    applyHintBase();
+  };
 
   // ============ 渲染：大厅 ============
   if (status === 'lobby' || status === 'connecting' || status === 'error') {
@@ -1358,8 +1421,15 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
             <input
               value={joinInput}
               onChange={(e) => setJoinInput(e.target.value.toUpperCase())}
-              placeholder="输入房间号"
+              placeholder="6 位房间号（兼容旧 7 位）"
+              aria-label="房间号"
               maxLength={7}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && status !== 'connecting' && joinInput.length >= 4) {
+                  e.preventDefault();
+                  joinRoom(joinInput);
+                }
+              }}
             />
             <button className="gd-btn gd-btn-primary" onClick={() => joinRoom(joinInput)} disabled={status === 'connecting' || joinInput.length < 4}>
               加入房间
@@ -1676,6 +1746,9 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
               <button className="gd-menu-btn" onClick={() => { copyRoomCode(); setMenuOpen(false); }}>
                 📋 复制房间号
               </button>
+              <button className="gd-menu-btn" onClick={() => { setMenuOpen(false); setShowRules(true); }}>
+                📖 规则速查
+              </button>
               <button
                 className={`gd-menu-btn gd-menu-toggle ${sfxOn ? '' : 'gd-menu-off'}`}
                 onClick={() => { const next = !sfxOn; setSfxOn(next); setGdSfxOn(next); }}
@@ -1705,7 +1778,7 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
       )}
       <div className="gd-topbar">
         <span className="gd-info">🎯 打 <b className="gd-level">{levelName}</b></span>
-        <span className="gd-info">🃏 变牌 <b className="gd-wild-gold">红桃{levelName}</b></span>
+        <span className="gd-info" title="红桃级牌可按点数替代同点牌组成牌型（王与级牌规则见规则速查）">🃏 变牌 <b className="gd-wild-gold">红桃{levelName}</b></span>
         <span className="gd-info">我方 <b>{myTeamCount}</b> 张</span>
         <span className="gd-info">对方 <b>{oppTeamCount}</b> 张</span>
         <span className="gd-info">房间 <b className="gd-level">{roomCode}</b></span>
@@ -1781,9 +1854,15 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
                 ? '🏆 你已头游！' + (game.finished.length < 4 ? ' 明牌查看对家剩余牌' : '')
                 : `✅ 你已${game.finished.indexOf(mySeat) + 1}游，等待其他玩家…`)
               : isMyTurn
-                ? (canPlay ? `🖐 轮到你（${myName}）出牌`
-                  : game.lastPlay ? `🙅 没有牌大过上家（可点"不出"过牌）`
-                  : `🖐 轮到你（${myName}）出牌`)
+                ? (selectedCards.length === 0
+                  ? (hasBeat
+                    ? `🖐 轮到你（${myName}）出牌（选牌后点"出牌"或"提示"）`
+                    : `🙅 没有牌大过上家（可点"不出"过牌）`)
+                  : (canPlay
+                    ? `🖐 轮到你（${myName}）出牌`
+                    : game.lastPlay
+                      ? `🙅 没有牌大过上家（可点"不出"过牌）${illegalReason}`
+                      : `🖐 轮到你（${myName}）出牌`))
                 : selectedCards.length > 0
                   ? `已选 ${selectedCards.length} 张 · 轮到你即可出牌`
                   : `等待 ${seatLabel(game.current)} 出牌…`}
@@ -1864,6 +1943,37 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
             </div>
           ))}
           {sortedHand.length === 0 && <div className="gd-hand-empty">牌已出完</div>}
+        </div>
+      )}
+
+      {/* U7 局内规则速查：轻量弹层，绝不路由跳转，关闭后牌局不中断 */}
+      {showRules && (
+        <div className="gd-overlay gd-rules-overlay" onClick={() => setShowRules(false)}>
+          <div className="gd-overlay-card gd-rules-card" onClick={(e) => e.stopPropagation()}>
+            <button className="gd-rules-close" onClick={() => setShowRules(false)} aria-label="关闭规则速查">✕</button>
+            <h2>📖 掼蛋规则速查</h2>
+            <div className="gd-rules-body">
+              <div className="gd-rules-sec">
+                <b>级牌与变牌</b>
+                <p>从 2 打起逐级升级；当前级牌为「{levelName}」，其中<b>红桃{levelName}</b>为变牌，可按点数替代同点牌组成牌型（不能当大小王）。</p>
+              </div>
+              <div className="gd-rules-sec">
+                <b>牌型与压制</b>
+                <p>单张 / 对子 / 三张 / 三带二 / 顺子 / 连对 / 钢板需<b>同牌型同张数且点数更大</b>；炸弹（4 张同点）、同花顺（5 张以上同花连续）、王炸（双王）可压制普通牌型，三者按「炸弹 &lt; 同花顺 &lt; 王炸」及张数/点数比大小。</p>
+              </div>
+              <div className="gd-rules-sec">
+                <b>接风与进贡</b>
+                <p>一家出完牌且无人能压时，由其队友接风获得出牌权；双下时上游向头游进贡最大牌（红桃级牌不进贡），头游还贡。</p>
+              </div>
+              <div className="gd-rules-sec">
+                <b>打 A 与胜负</b>
+                <p>打到 A 时须<b>双上（同队头游 + 二游）</b>才能过 A 获胜；任一人先过 A 需队友配合再次双上。</p>
+              </div>
+            </div>
+            <div className="gd-overlay-btns">
+              <button className="gd-btn gd-btn-primary" onClick={() => setShowRules(false)}>知道了</button>
+            </div>
+          </div>
         </div>
       )}
 

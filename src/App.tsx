@@ -10,7 +10,7 @@ import {
 } from './components';
 import { useProgressStore } from './store';
 import { isWeChatBrowser } from './utils/wechat';
-import { isImmersive, enterImmersive, exitFullscreen } from './utils/fullscreen';
+import { isImmersive, exitFullscreen } from './utils/fullscreen';
 import { isStandaloneMode } from './utils/standalone';
 import { readPopupKind } from './utils/gameWindow';
 
@@ -242,12 +242,27 @@ const App: React.FC = () => {
     try { localStorage.setItem('app-skin', k); } catch { /* 忽略 */ }
     setSkinOpen(false);
   }, []);
+
+  // M7：皮肤弹窗支持 Escape 关闭
+  useEffect(() => {
+    if (!skinOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSkinOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [skinOpen]);
   const isNational = skin === 'national';
   const { progress } = useProgressStore();
 
   const tabs = gameType === 'chess' ? CHESS_TABS : gameType === 'xiangqi' ? XIANGQI_TABS : gameType === 'go' ? GO_TABS : gameType === 'gomoku' ? GOMOKU_TABS : GUANDAN_TABS;
   // 掼蛋对局浮动态：牌桌内已提供可见的 🏠 返回入口，避免同页出现两个 .home-back-btn
   const isGuandanBattle = gameType === 'guandan' && (activeTab === 'gd-ai' || activeTab === 'gd-online');
+  // M4：header ⛶ 能力提示，避免 iOS 上点了没反应又无说明
+  const headerFullscreenSupported = typeof document !== 'undefined' && (
+    !!(document.documentElement as any)?.requestFullscreen ||
+    !!(document.documentElement as any)?.webkitRequestFullscreen
+  );
 
   /** 启动时检测 URL 参数，自动进入对应联机房间 */
   useEffect(() => {
@@ -303,15 +318,14 @@ const App: React.FC = () => {
       setIsFullscreen(false);
       return;
     }
-    const onRejected = () => {
-      // 全屏被拒绝（iOS Safari/Android WebView 等不支持时）→ 进入沉浸模式兜底
-      try { enterImmersive(); } catch { /* 忽略 */ }
-    };
+    // M4：header ⛶ 被拒/不支持时不再降级为全局 ios-immersive——
+    // 该类会隐藏 header/nav（含 ⛶ 自身），非牌桌页面将无退出路径；
+    // 牌桌内 enterFullscreen() 与 StandaloneGuide 的沉浸兜底保持不变。
     const docEl = document.documentElement as any;
     if (docEl.requestFullscreen) {
-      Promise.resolve(docEl.requestFullscreen()).catch(onRejected);
+      Promise.resolve(docEl.requestFullscreen()).catch(() => {});
     } else if (docEl.webkitRequestFullscreen) {
-      Promise.resolve(docEl.webkitRequestFullscreen()).catch(onRejected);
+      Promise.resolve(docEl.webkitRequestFullscreen()).catch(() => {});
     }
   }, []);
 
@@ -457,7 +471,13 @@ const App: React.FC = () => {
 
         {skinOpen && (
           <div className="skin-modal-mask" onClick={() => setSkinOpen(false)}>
-            <div className="skin-modal" onClick={(e) => e.stopPropagation()}>
+            <div
+              className="skin-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label="选择皮肤"
+              onClick={(e) => e.stopPropagation()}
+            >
               <h3>🎨 选择皮肤</h3>
               <div className="skin-grid">
                 {SKIN_OPTIONS.map((s) => (
@@ -591,7 +611,21 @@ const App: React.FC = () => {
       {/* 顶部导航栏 */}
       <header className="app-header">
         <div className="header-left">
-          <h1 className="app-title" onClick={goHome} style={{ cursor: 'pointer' }} title="返回首页">
+          <h1
+            className="app-title"
+            role="button"
+            tabIndex={0}
+            aria-label="返回首页"
+            onClick={goHome}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                goHome();
+              }
+            }}
+            style={{ cursor: 'pointer' }}
+            title="返回首页"
+          >
             <span className="app-logo">{gameType === 'chess' ? '♔' : gameType === 'xiangqi' ? '帥' : gameType === 'go' ? '⚫' : gameType === 'gomoku' ? <GomokuLogoIcon size={1.15} /> : '🃏'}</span>
             棋牌乐
           </h1>
@@ -621,7 +655,7 @@ const App: React.FC = () => {
           <button
             className="fullscreen-btn"
             onClick={toggleFullscreen}
-            title={isFullscreen ? '退出全屏' : '全屏模式'}
+            title={isFullscreen ? '退出全屏' : headerFullscreenSupported ? '全屏模式' : '当前浏览器不支持全屏'}
             aria-label={isFullscreen ? '退出全屏' : '全屏模式'}
           >
             {isFullscreen ? '🗗' : '⛶'}
@@ -632,7 +666,13 @@ const App: React.FC = () => {
       {/* 皮肤选择弹窗 */}
       {skinOpen && (
         <div className="skin-modal-mask" onClick={() => setSkinOpen(false)}>
-          <div className="skin-modal" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="skin-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="选择皮肤"
+            onClick={(e) => e.stopPropagation()}
+          >
             <h3>🎨 选择皮肤</h3>
             <div className="skin-grid">
               {SKIN_OPTIONS.map((s) => (
@@ -667,6 +707,7 @@ const App: React.FC = () => {
           <button
             key={tab.key}
             className={`nav-tab ${activeTab === tab.key ? 'active' : ''}`}
+            aria-current={activeTab === tab.key ? 'page' : undefined}
             onClick={() => setActiveTab(tab.key as TabKey)}
           >
             <span className="nav-icon">{tab.icon}</span>

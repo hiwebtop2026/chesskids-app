@@ -2882,6 +2882,12 @@ ul {
     width: 44px;
     height: 44px;
   }
+
+  /* M7：header 皮肤 / 首页按钮触摸热区补齐到 44px */
+  .skin-toggle,
+  .home-back-btn {
+    min-height: 44px;
+  }
 }
 
 /* ===== 3D 立体棋子样式 ===== */
@@ -3526,6 +3532,10 @@ ul {
   color: inherit;
   cursor: pointer;
   font-size: 0.9rem;
+  /* M6：透明热区扩至 44px，视觉尺寸与提示语义不变 */
+  min-width: 44px;
+  min-height: 44px;
+  margin: -12px 0;
 }
 
 /* ===== 首页棋类选择 ===== */
@@ -3669,6 +3679,9 @@ ul {
     grid-template-columns: 1fr;
     gap: var(--space-md);
   }
+  /* M2：窄屏收敛「棋类 / 牌类」切换按钮，避免总宽 394px 溢出裁掉掼蛋入口 */
+  .game-type-switch { gap: 8px; }
+  .game-type-btn { min-width: 0; flex: 1; padding: 12px 8px; font-size: .95rem; }
   .game-select-header h2 {
     font-size: 1.4rem;
   }
@@ -7138,9 +7151,9 @@ ul {
 /* 选择器需压过 guandan-stage.css 的 .gd3-stage.gd-table > * { position: relative } */
 .gd3-stage.gd-table > .gd-home-back {
   position: absolute;
-  right: 12px;
-  top: 10px;
-  z-index: 70;
+  right: calc(12px + env(safe-area-inset-right));
+  top: calc(10px + env(safe-area-inset-top));
+  z-index: 44;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -7160,6 +7173,13 @@ ul {
 .gd-home-back:hover { background: rgba(6, 24, 16, 0.85); border-color: rgba(255, 213, 79, 0.65); }
 @media (max-width: 640px) {
   .gd3-stage.gd-table > .gd-home-back { min-height: 34px; padding: 0 10px; font-size: 12px; }
+}
+/* M1：移动端关掉毛玻璃，与 guandan-stage.css:1166-1175 的 ☰/菜单面板策略一致，避免横竖屏切换合成闪烁 */
+@media (max-width: 640px), (max-height: 520px) {
+  .gd3-stage.gd-table > .gd-home-back {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
 }
 /* 折叠菜单面板：左上角把手下方下拉展开 */
 .gd-menu-panel {
@@ -8986,4 +9006,24 @@ div.gomoku-inboard-controls .ctrl-btn.danger:hover:not(:disabled) { background: 
   .gomoku-top-handle .gomoku-handle-bar { width: 18px; height: 2px; }
   .gomoku-floating .gomoku-top-handle { width: 44px; height: 36px; min-width: 44px; padding: 0 8px; gap: 4px; }
   .gomoku-floating .gomoku-top-handle .gomoku-handle-bar { width: 20px; }
+}
+
+/* ==========================================================================
+   M5 · standalone 状态栏与 sticky header 安全区
+   - black-translucent 状态栏为白字：安全区底色改用 theme-color #0b3a29
+   - 仅 body 保留 env() padding，html 归零并用 100dvh 扣除安全区，避免 100vh 双计
+   - sticky header 让位 safe-area-inset-top，滚动后不钻进状态栏/灵动岛
+   ========================================================================== */
+@media all and (display-mode: standalone) {
+  html, body { background: #0b3a29; }
+  html { padding: 0; }
+  #root,
+  .app {
+    min-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  .app.app-fullscreen {
+    min-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  .app-header { top: env(safe-area-inset-top); }
 }

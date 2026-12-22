@@ -5,10 +5,12 @@
    ========================================================================== */
 .gd-standalone-guide {
   position: fixed;
-  top: calc(6px + env(safe-area-inset-top));
+  /* M3：下移至顶部 HUD 之下，不再遮挡 ☰ / 🏠；81 仅略高于舞台 z-index:80
+     （舞台有 isolation:isolate，若降到 40 会被整块舞台盖住导致引导不可见） */
+  top: calc(62px + env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
-  z-index: 200;
+  z-index: 81;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -73,7 +75,7 @@
 /* 横屏矮屏：单行胶囊、更小字号，避免挤压对局区 */
 @media (max-height: 520px) {
   .gd-standalone-guide {
-    top: calc(3px + env(safe-area-inset-top));
+    top: calc(46px + env(safe-area-inset-top));
     max-width: min(360px, 78vw);
     padding: 2px 4px;
     font-size: 10.5px;
@@ -81,6 +83,20 @@
   .gd-standalone-main { padding: 2px 6px; }
   .gd-standalone-act { width: 21px; height: 21px; font-size: 12px; }
   .gd-standalone-steps { font-size: 10.5px; }
+}
+
+/* M3：触摸设备用透明伪元素把 ⛶ / × 热区扩到 ≥44px，视觉尺寸与文案不变 */
+@media (hover: none) and (pointer: coarse) {
+  .gd-standalone-act { position: relative; }
+  .gd-standalone-act::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+  }
 }
 
 /* 已是主屏启动/全屏态时不显示（组件已判断，这里再做一层保险） */

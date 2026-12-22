@@ -30,7 +30,7 @@ import {
 import {
   type GCard, type PlayType,
   SUIT_SYMBOL, rankName, cardVal, groupHand,
-  analyzePlay,
+  analyzePlay, allBeats,
 } from '../engine/guandan/core.ts';
 export * from '../engine/guandan/core.ts';
 // M2 状态机归一：单机与联机共用 room.ts 的唯一状态类型 / 唯一回合引擎 / 唯一开局函数。
@@ -156,6 +156,10 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
   const [showHistory, setShowHistory] = useState(false);
   const [historyList, setHistoryList] = useState<GDMatchRecord[]>(() => loadGDHistory());
   const recordRef = useRef<GDMove[]>([]);
+  // U6 单机轻量提示（提示无可压牌时 2s 自动消失）+ U7 局内规则速查弹层
+  const [hintMsg, setHintMsg] = useState('');
+  const hintMsgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [showRules, setShowRules] = useState(false);
 
   // ===== 音效 / 震动 / 发牌动画 / 对手思考中 / 非法出牌抖动 =====
   const [sfxOn, setSfxOn] = useState(() => isGdSfxOn());
@@ -269,6 +273,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
       if (dealTimerRef.current) clearTimeout(dealTimerRef.current);
+      if (hintMsgTimerRef.current) clearTimeout(hintMsgTimerRef.current);
     };
   }, [startNew]);
 
@@ -292,8 +297,17 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     [game?.lastPlay, game?.level],
   );
 
+  // U3 轮到我时补听觉提示（边沿触发，首挂载不响；音效开关由 playGdSfx 内部遵守）
+  const prevTurnRef = useRef(isMyTurn);
+  useEffect(() => {
+    if (isMyTurn && !prevTurnRef.current) {
+      try { playGdSfx('turn'); } catch { /* 音效失败不影响游戏 */ }
+    }
+    prevTurnRef.current = isMyTurn;
+  }, [isMyTurn]);
+
   // 提示 / 连续点击循环：纯逻辑在 selection.ts，共享 hook 只做 refs + React 绑定
-  const { applyHint } = useGdHint({
+  const { applyHint: applyHintBase } = useGdHint({
     hand: game?.hands[0] ?? [],
     level: game?.level ?? 2,
     lastPlay: game?.lastPlay ?? null,
@@ -304,6 +318,33 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
 
   // 选中牌 → 即时牌型识别（选牌即给“这是什么牌型 / 能不能压”）
   const myHandCards = game ? game.hands[0] : [];
+  // U1 手牌里是否真的存在可压过上家的牌（与 canPlay 区分：canPlay 空选恒 false）
+  const hasBeat = useMemo(
+    () => (!game?.lastPlay || !lastPlayInfo)
+      ? true
+      : allBeats(myHandCards, lastPlayInfo, game.level).length > 0,
+    [game?.lastPlay, game?.level, myHandCards, lastPlayInfo],
+  );
+  // U7 选中但非法时的短原因（保留既有「没有牌大过上家」子串）
+  const illegalReason = useMemo(() => {
+    if (!lastPlayInfo) return '';
+    if (lastPlayInfo.type === 'BOMB' || lastPlayInfo.type === 'STRAIGHT_FLUSH' || lastPlayInfo.type === 'ROCKET') {
+      return '（只有更大的炸弹、同花顺或王炸可压）';
+    }
+    return '（需同牌型同张数且点数更大）';
+  }, [lastPlayInfo]);
+  // U6 提示无可压牌时补反馈；不改 useGdHint / nextHintSelection 返回结构
+  const applyHint = () => {
+    if (!isMyTurn) return;
+    if (game?.lastPlay && lastPlayInfo && allBeats(myHandCards, lastPlayInfo, game.level).length === 0) {
+      try { playGdSfx('pass'); } catch { /* 音效失败不影响游戏 */ }
+      setHintMsg('没有可压的牌，可点"不出"');
+      if (hintMsgTimerRef.current) clearTimeout(hintMsgTimerRef.current);
+      hintMsgTimerRef.current = setTimeout(() => setHintMsg(''), 2000);
+      return;
+    }
+    applyHintBase();
+  };
   const selectedCards = useMemo(
     () => myHandCards.filter((c) => selected.includes(c.id)),
     [myHandCards, selected],
@@ -479,6 +520,11 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     if (tableRef.current) {
       try { playGdBombEffect(tableRef.current, info.type, last.cards); } catch { /* 特效失败不影响游戏 */ }
     }
+    // U2 炸弹 / 同花顺 / 王炸补音效与震动（与视觉特效同 key 去重）
+    try {
+      playGdSfx('bomb');
+      gdVibrate(info.type === 'ROCKET' ? [40, 30, 60, 30, 80] : [24, 40, 36]);
+    } catch { /* 音画失败不影响游戏 */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [game?.roundPlays, game?.phase]);
 
@@ -896,6 +942,9 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
               <button className="gd-menu-btn" onClick={() => { setShowHistory(true); setMenuOpen(false); }}>
                 📋 牌局记录
               </button>
+              <button className="gd-menu-btn" onClick={() => { setMenuOpen(false); setShowRules(true); }}>
+                📖 规则速查
+              </button>
               <button className="gd-menu-btn" onClick={() => { startNew(game.level, game.aStrikes || 0, game.tributePlan, game.phase === 'over' ? game.finished[0] : undefined); setMenuOpen(false); }}>
                 🔄 重新发牌
               </button>
@@ -924,7 +973,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
       {/* 顶部状态条 */}
       <div className="gd-topbar">
         <span className="gd-info">🎯 打 <b className="gd-level">{levelName}</b></span>
-        <span className="gd-info">🃏 变牌 <b className="gd-wild-gold">红桃{levelName}</b></span>
+        <span className="gd-info" title="红桃级牌可按点数替代同点牌组成牌型（王与级牌规则见规则速查）">🃏 变牌 <b className="gd-wild-gold">红桃{levelName}</b></span>
         <span className="gd-info">我方 <b>{myTeamCount}</b> 张</span>
         <span className="gd-info">对方 <b>{oppTeamCount}</b> 张</span>
       </div>
@@ -990,13 +1039,18 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
                 ? '🏆 你已头游！' + (game.finished.length < 4 ? ' 明牌查看对家剩余牌' : '')
                 : `✅ 你已${game.finished.indexOf(0) + 1}游，等待其他玩家…`)
               : isMyTurn
-                ? (canPlay ? '🖐 轮到你出牌（选牌后点"出牌"）'
-                  : game.lastPlay ? '🙅 没有牌大过上家（可点"不出"过牌）'
-                  : '🖐 轮到你出牌')
+                ? (selectedCards.length === 0
+                  ? (hasBeat ? '🖐 轮到你出牌（选牌后点"出牌"或"提示"）'
+                    : '🙅 没有牌大过上家（可点"不出"过牌）')
+                  : (canPlay ? '🖐 轮到你出牌（选牌后点"出牌"）'
+                    : game.lastPlay
+                      ? `🙅 没有牌大过上家（可点"不出"过牌）${illegalReason}`
+                      : '🖐 轮到你出牌'))
                 : selectedCards.length > 0
                   ? `已选 ${selectedCards.length} 张 · 轮到你即可出牌`
                   : `等待 ${NAMES[game.current]} 出牌…`}
         </span>
+        {hintMsg && <span className="gd-hint-msg" role="status">{hintMsg}</span>}
         {/* 选牌即识别牌型：是什么牌型 / 能不能压 */}
         {selText && (
           <span className={`gd-sel-chip ${selInfo && selBeats ? '' : 'gd-sel-bad'}`}>{selText}</span>
@@ -1111,6 +1165,37 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
             <div className="gd-overlay-btns">
               {historyList.length > 0 && <button className="gd-btn gd-btn-primary" onClick={exportHistory}>⬇️ 导出记录</button>}
               <button className="gd-btn" onClick={() => setShowHistory(false)}>关闭</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* U7 局内规则速查：轻量弹层，绝不路由跳转，关闭后牌局不中断 */}
+      {showRules && (
+        <div className="gd-overlay gd-rules-overlay" onClick={() => setShowRules(false)}>
+          <div className="gd-overlay-card gd-rules-card" onClick={(e) => e.stopPropagation()}>
+            <button className="gd-rules-close" onClick={() => setShowRules(false)} aria-label="关闭规则速查">✕</button>
+            <h2>📖 掼蛋规则速查</h2>
+            <div className="gd-rules-body">
+              <div className="gd-rules-sec">
+                <b>级牌与变牌</b>
+                <p>从 2 打起逐级升级；当前级牌为「{levelName}」，其中<b>红桃{levelName}</b>为变牌，可按点数替代同点牌组成牌型（不能当大小王）。</p>
+              </div>
+              <div className="gd-rules-sec">
+                <b>牌型与压制</b>
+                <p>单张 / 对子 / 三张 / 三带二 / 顺子 / 连对 / 钢板需<b>同牌型同张数且点数更大</b>；炸弹（4 张同点）、同花顺（5 张以上同花连续）、王炸（双王）可压制普通牌型，三者按「炸弹 &lt; 同花顺 &lt; 王炸」及张数/点数比大小。</p>
+              </div>
+              <div className="gd-rules-sec">
+                <b>接风与进贡</b>
+                <p>一家出完牌且无人能压时，由其队友接风获得出牌权；双下时上游向头游进贡最大牌（红桃级牌不进贡），头游还贡。</p>
+              </div>
+              <div className="gd-rules-sec">
+                <b>打 A 与胜负</b>
+                <p>打到 A 时须<b>双上（同队头游 + 二游）</b>才能过 A 获胜；任一人先过 A 需队友配合再次双上。</p>
+              </div>
+            </div>
+            <div className="gd-overlay-btns">
+              <button className="gd-btn gd-btn-primary" onClick={() => setShowRules(false)}>知道了</button>
             </div>
           </div>
         </div>
