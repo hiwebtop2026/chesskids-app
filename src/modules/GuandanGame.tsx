@@ -5,6 +5,7 @@ import { openGameWindow } from '../utils/gameWindow';
 import { playGdBombEffect, playGdWinEffect } from '../utils/gdEffects';
 import { GuandanCardFace, describePlay } from '../components/GuandanCardFace';
 import { GuandanResultPanel } from '../components/GuandanResultPanel';
+import { GuandanTributeGate } from '../components/GuandanTributeGate';
 import {
   playGdSfx, gdVibrate, unlockGdAudio,
   isGdSfxOn, setGdSfxOn, isGdVibrateOn, setGdVibrateOn,
@@ -35,7 +36,7 @@ import {
 export * from '../engine/guandan/core.ts';
 // M2 状态机归一：单机与联机共用 room.ts 的唯一状态类型 / 唯一回合引擎 / 唯一开局函数。
 import {
-  type GDGameState, gdApplyTurn, gdNewGame, nextAliveSeat, maskStateFor, gdTributePreview,
+  type GDGameState, type GDTributeInfo, gdApplyTurn, gdNewGame, nextAliveSeat, maskStateFor, gdTributePreview,
 } from '../engine/guandan/room.ts';
 // M2 核心归一：唯一 AI 决策入口 + 唯一选牌口径 + 共享提示 hook
 import { aiDecide } from '../engine/guandanAI';
@@ -156,6 +157,11 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
   const [showHistory, setShowHistory] = useState(false);
   const [historyList, setHistoryList] = useState<GDMatchRecord[]>(() => loadGDHistory());
   const recordRef = useRef<GDMove[]>([]);
+  /**
+   * 进贡/还贡环节门控：新一局带进贡计划时（tributeInfo 非空）先展示进贡/还贡明细，
+   * 玩家点击确认完成该环节前，禁止本人出牌（isMyTurn=false）、禁止 AI 调度、禁止提示。
+   */
+  const [tributeGate, setTributeGate] = useState<GDTributeInfo | null>(null);
   // U6 单机轻量提示（提示无可压牌时 2s 自动消失）+ U7 局内规则速查弹层
   const [hintMsg, setHintMsg] = useState('');
   const hintMsgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -272,7 +278,10 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     const first = testCfg.enabled
       ? testCfg.firstSeat
       : (firstSeat !== undefined ? firstSeat : (prevLevel === undefined ? Math.floor(Math.random() * 4) : 0));
-    setGame(gdNewGame(lv, NAMES, first, keepStrikes, tributePlan, testCfg.enabled ? gdTestLcg(testCfg.seed) : undefined));
+    const next = gdNewGame(lv, NAMES, first, keepStrikes, tributePlan, testCfg.enabled ? gdTestLcg(testCfg.seed) : undefined);
+    setGame(next);
+    // 有进贡/还贡环节 → 先弹出入贡明细，确认后才允许出牌（抗贡同样展示确认）
+    setTributeGate(next.tributeInfo ?? null);
     setSelected([]);
     // 发牌动画（1.1s 后结束，期间不响应点牌）+ 发牌音效
     setDealing(true);
@@ -296,6 +305,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
   // 严格判断是否轮到自己：必须是游戏中、是当前座位、未出完、手牌不为空
   const isMyTurn = game !== null
     && game.phase === 'playing'
+    && !tributeGate
     && game.current === 0
     && !game.finished.includes(0)
     && game.hands[0].length > 0;
@@ -631,12 +641,13 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
 
   // AI 回合
   useEffect(() => {
-    if (!game || game.phase !== 'playing' || game.current === 0) return;
+    // 先清掉上一轮排定的 AI 定时器（进贡/还贡门控、结算态、轮次切换时都不得残留旧定时器）
+    if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+    if (!game || game.phase !== 'playing' || game.current === 0 || tributeGate) return;
     // 防御：任何一对玩家已双下（同队两人出完）却仍 playing（异常态）→ 停止 AI 出牌，
     // 对手绝不能再出（正常流程 gdApplyTurn 已结算，此处兜底防死循环/残留）
     const fin = game.finished;
     if (fin.length >= 2 && ((fin[0] ^ 2) === fin[1])) return;
-    if (timerRef.current) clearTimeout(timerRef.current);
     const p = game.current;
     // 防御：若 current 指向已出完（finished）的座位，直接推进到下一活人，避免死锁
     if (game.finished.includes(p)) {
@@ -674,14 +685,17 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
       }
       dispatchTurn(p, decision.play);
     }, 520 + Math.floor(Math.random() * 380));
-  }, [game, dispatchTurn, lastPlayInfo, actualDifficulty, learningProfile?.evalParams]);
+    return () => {
+      if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+    };
+  }, [game, dispatchTurn, lastPlayInfo, actualDifficulty, learningProfile?.evalParams, tributeGate]);
 
-  // 对手思考中提示（AI 回合期间）
+  // 对手思考中提示（AI 回合期间）；进贡/还贡环节未确认时不显示思考态
   useEffect(() => {
-    if (!game || game.phase !== 'playing' || game.current === 0) { setThinkingSeat(null); return; }
+    if (!game || game.phase !== 'playing' || game.current === 0 || tributeGate) { setThinkingSeat(null); return; }
     setThinkingSeat(game.current);
     return () => setThinkingSeat(null);
-  }, [game?.current, game?.phase]);
+  }, [game?.current, game?.phase, tributeGate]);
 
   // 由“排序后的手牌”派生（memo，避免每次渲染重排 27 张）
   const sortedHand = useMemo(() => {
@@ -1049,6 +1063,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
       >
         <span className="gd-turn-hint" aria-live="polite">
           {game.phase === 'over' ? game.resultText
+            : tributeGate ? '📮 请先确认进贡 / 还贡环节，确认后才能出牌'
             : game.finished.includes(0)
               ? (headSeat === 0
                 ? '🏆 你已头游！' + (game.finished.length < 4 ? ' 明牌查看对家剩余牌' : '')
@@ -1239,6 +1254,16 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
             </div>
           </div>
         </div>
+      )}
+
+      {/* 进贡/还贡确认门控：确认前禁止出牌与 AI 调度（抗贡同样需确认） */}
+      {game.phase === 'playing' && tributeGate && (
+        <GuandanTributeGate
+          info={tributeGate}
+          names={NAMES}
+          level={game.level}
+          onConfirm={() => setTributeGate(null)}
+        />
       )}
 
       {/* 结算/升级弹层：独立组件（名次榜 + 升级 + 连胜/ELO + 复盘） */}

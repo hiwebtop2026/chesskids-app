@@ -249,6 +249,11 @@ export class GuandanServerClient {
     this.send({ type: 'GD_NEXT' });
   }
 
+  /** 确认完成本局进贡/还贡（或抗贡）环节（服务端全员确认后才开始回合计时） */
+  tributeAck(): void {
+    this.send({ type: 'GD_TRIBUTE_ACK' });
+  }
+
   leave(): void {
     const code = this.roomCode;
     this.rawSend({ type: 'GD_LEAVE' });
