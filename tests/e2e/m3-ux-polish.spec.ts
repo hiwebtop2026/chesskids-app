@@ -42,9 +42,13 @@ const NAMES = ['你', '对手A', '队友', '对手B'];
 const RNG = 0.3;
 
 /** 固定随机源 + AI 思考定时器门控（仅控制时钟/随机源，不改产品逻辑）
- *  tickMs / freezeTick 由 addInitScript 参数传入，避免页面内闭包引用未定义外层变量。
+ *  page.addInitScript 只序列化 1 个 arg：必须把 tickMs/freezeTick 打包成单一对象，
+ *  否则第二个之后的参数会被静默丢弃（freezeTick 恒 false，CI 倒计时竞态复发）。
  *  freezeTick=true 时冻结 1000ms 周期定时器（如联机 15s 倒计时），由 __gd.startTicks() 显式放行。 */
-const INIT = (tickMs: number, freezeTick = false) => {
+type InitArg = number | { tickMs: number; freezeTick?: boolean };
+const INIT = (arg: InitArg) => {
+  const tickMs = typeof arg === 'number' ? arg : arg.tickMs;
+  const freezeTick = typeof arg === 'number' ? false : !!arg.freezeTick;
   const pending = new Map<number, { fn: (...a: any[]) => void; args: any[] }>();
   let seq = 900000;
   let tickSeq = 800000;
@@ -81,12 +85,15 @@ const INIT = (tickMs: number, freezeTick = false) => {
     if (id != null && tickRealIds.has(Number(id))) {
       origClearInterval(tickRealIds.get(Number(id)));
       tickRealIds.delete(Number(id));
-      return;
     }
+    // 放行前被 effect 清理的倒计时：从冻结队列剔除，避免 startTicks 复活陈旧 interval
+    const qi = tickQueue.findIndex((t) => t.id === Number(id));
+    if (qi >= 0) tickQueue.splice(qi, 1);
     origClearInterval(id);
   }) as any;
   (window as any).__gd = {
     pending: () => pending.size,
+    pendingTicks: () => tickQueue.length,
     flush: (n = 1) => {
       let k = 0;
       for (; k < n; k++) {
@@ -748,10 +755,12 @@ test('U4 联机 15s 超时自动出最小牌并给出「⏱ 超时，已自动�
   await quiet(page);
   // 冻结 1000ms 周期定时器，先稳定完成注入与 27 张手牌前置断言，再显式放行
   // 100ms 加速倒计时（15 步约 1.5s），消除 CI 上发牌动画耗时导致超时提前触发的竞态
-  await page.addInitScript(INIT, 100, true);
+  await page.addInitScript(INIT, { tickMs: 100, freezeTick: true });
   await page.goto('/?popup=gd-online', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.gd-online-card')).toBeVisible({ timeout: 20_000 });
   await injectOnline(page, { current: 0, turnStart: 0, lastPlay: null, lastPlayBy: -1, roundPlays: [], roundId: 0 });
+  // 显式证明冻结开关生效（防止 addInitScript 多参数被静默丢弃导致 freezeTick 恒 false）
+  expect(await page.evaluate(() => (window as any).__gd.pendingTicks())).toBeGreaterThan(0);
   await expect(page.locator('.gd-hand .gd-card')).toHaveCount(27);
   await page.evaluate(() => (window as any).__gd.startTicks());
   await expect(page.locator('.gd-online-notice')).toBeVisible({ timeout: 4000 });
