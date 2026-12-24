@@ -42,7 +42,7 @@ jobs:
         run: npm run test:coverage
 
       - name: Install Playwright browsers
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install chromium
 
       - name: E2E tests (Playwright)
         run: npm run test:e2e
