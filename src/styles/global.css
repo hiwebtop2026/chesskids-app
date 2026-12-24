@@ -9133,3 +9133,24 @@ div.gomoku-inboard-controls .ctrl-btn.danger:hover:not(:disabled) { background: 
   box-shadow: var(--shadow-md);
   pointer-events: none;
 }
+
+/* 进贡 / 还贡确认弹层（单机、联机共用） */
+.gd-tribute-card { max-width: 420px; }
+.gd-tribute-summary { margin: 0 0 10px; font-size: 13px; line-height: 1.6; color: #ffe2ad; }
+.gd-tribute-list { display: flex; flex-direction: column; gap: 8px; }
+.gd-tribute-row {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 8px 10px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(232, 196, 119, 0.22);
+}
+.gd-tribute-side { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; flex: 1; }
+.gd-tribute-role { font-size: 12px; color: #cfd8d2; }
+.gd-tribute-role b { color: #f4d79c; }
+.gd-tribute-cards { display: inline-flex; align-items: center; gap: 4px; }
+.gd-tribute-card-name { font-size: 13px; font-weight: 700; color: #ffe082; }
+.gd-tribute-noback { font-size: 12px; color: #9fb4a8; }
+.gd-tribute-arrow { font-size: 15px; color: #e8c477; flex: none; }
+.gd-tribute-lead { margin: 12px 0 0; font-size: 13px; color: #b9c9c1; }
+.gd-tribute-lead b { color: #ffd54f; }
+.gd-tribute-confirm { min-width: 180px; }

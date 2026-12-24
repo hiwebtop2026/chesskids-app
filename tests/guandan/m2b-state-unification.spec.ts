@@ -28,7 +28,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  gdApplyTurn, gdNewGame, validateGDState, nextAliveSeat, gdTributePreview, type GDGameState,
+  gdApplyTurn, gdNewGame, validateGDState, nextAliveSeat, gdTributePreview, gdCardText, gdTributeKey, type GDGameState,
 } from '../../src/engine/guandan/room.ts';
 import {
   analyzePlay, buildDeck, shuffle, cardVal, isWild, type GCard,
@@ -156,6 +156,7 @@ describe('gdNewGame 开局契约（room.ts:218，单机 startNew 已改调它）
     expect(g.winnerTeam).toBeNull();
     expect(g.resultText).toBe('');
     expect(g.handCounts).toEqual([27, 27, 27, 27]);
+    expect(g.tributeInfo ?? null).toBeNull(); // 无进贡计划的局不产生进贡确认门控明细
   });
 });
 
@@ -210,6 +211,18 @@ describe('双下 → 下一局进贡/还贡/抗贡（结算 tributePlan 与 gdNe
     expect(g.turnStart).toBe(0);
     expect(g.aStrikes).toBe(end.aStrikes);
     expect(g.tributePlan).toBeNull();
+
+    // 结构化进贡/还贡明细（UI 进贡/还贡确认门控）：与独立推演的交换牌逐一对应
+    expect(g.tributeInfo).not.toBeNull();
+    expect(g.tributeInfo!.anti).toBe(false);
+    expect(g.tributeInfo!.leadSeat).toBe(g.current);
+    expect(g.tributeInfo!.exchanges).toHaveLength(2);
+    for (const p of exp.pairs) {
+      const ex = g.tributeInfo!.exchanges.find((e) => e.from === p.from && e.to === p.to)!;
+      expect(ex).toBeTruthy();
+      expect(ex.given.id).toBe(p.given!.id);
+      expect(ex.back!.id).toBe(p.back!.id);
+    }
   });
 
   it('下游合计两张大王 → 两路全部抗贡（免进贡不还贡、牌面原样），头游先出', () => {
@@ -233,6 +246,8 @@ describe('双下 → 下一局进贡/还贡/抗贡（结算 tributePlan 与 gdNe
       expect(plan[0].to).toBe(1);
       expect(g.current).toBe(1);
       expect(g.turnStart).toBe(1);
+      // 抗贡结构化明细：无交换牌、payers 为进贡方、先手为头游
+      expect(g.tributeInfo).toEqual({ anti: true, payers: [2, 0], exchanges: [], leadSeat: 1 });
     }
   });
 
@@ -287,6 +302,15 @@ describe('非双下结算 → 单贡（末游→头游）与下一局进贡/还�
     // 单贡未抗贡：由进贡者（末游 seat 3）先出，即使调用方传入 firstSeat=0（头游）
     expect(g.current).toBe(3);
     expect(g.turnStart).toBe(3);
+    // 结构化明细与实际交换一致（供进贡/还贡确认弹层展示）
+    expect(g.tributeInfo).not.toBeNull();
+    expect(g.tributeInfo!.anti).toBe(false);
+    expect(g.tributeInfo!.leadSeat).toBe(3);
+    expect(g.tributeInfo!.exchanges).toHaveLength(1);
+    expect(g.tributeInfo!.exchanges[0].from).toBe(3);
+    expect(g.tributeInfo!.exchanges[0].to).toBe(0);
+    expect(g.tributeInfo!.exchanges[0].given.id).toBe(exp.pairs[0].given!.id);
+    expect(g.tributeInfo!.exchanges[0].back!.id).toBe(exp.pairs[0].back!.id);
   });
 
   it('单贡时末游独持两张大王 → 抗贡免进贡，头游先出', () => {
@@ -321,6 +345,19 @@ describe('非双下结算 → 单贡（末游→头游）与下一局进贡/还�
     expect(g.turnStart).toBe(2);
   });
 
+  it('进贡确认完成后首次出牌即清空 tributeInfo（重连/后续同步不再重复弹确认），进贡键稳定可去重', () => {
+    const g = gdNewGame(8, NAMES, 0, 0, [{ from: 3, to: 0 }], lcg(56));
+    expect(g.tributeInfo).not.toBeNull();
+    const key = gdTributeKey(g.tributeInfo);
+    expect(key).not.toBe('');
+    expect(gdTributeKey({ ...g.tributeInfo! })).toBe(key); // 同一局状态反复同步键一致
+    const lead = g.current;
+    const next = gdApplyTurn(g, lead, [g.hands[lead][0]]);
+    expect(next.phase).toBe('playing');
+    expect(next.tributeInfo).toBeNull();
+    expect(gdTributeKey(next.tributeInfo)).toBe('');
+  });
+
   it('多随机种子守恒：单贡/双贡/首局均保持 27×4 张、108 唯一牌、进贡方先手一致', () => {
     for (const plan of [null, [{ from: 3, to: 0 }], [{ from: 2, to: 1 }, { from: 0, to: 3 }]] as ({ from: number; to: number }[] | null)[]) {
       for (let seed = 1; seed <= 40; seed++) {
@@ -350,6 +387,13 @@ describe('非双下结算 → 单贡（末游→头游）与下一局进贡/还�
 // 2c. 结算面板进贡预告文案 gdTributePreview
 // ================================================================
 describe('gdTributePreview 结算预告', () => {
+  it('gdCardText 牌面文案：大小王不带点数，普通牌为 点数+花色', () => {
+    expect(gdCardText({ id: 1, s: 'S', r: 0, k: 1 })).toBe('大王');
+    expect(gdCardText({ id: 2, s: 'S', r: 0, k: 0 })).toBe('小王');
+    expect(gdCardText({ id: 3, s: 'H', r: 14 })).toBe('A♥');
+    expect(gdCardText({ id: 4, s: 'D', r: 2 })).toBe('2♦');
+  });
+
   it('无进贡计划返回空串；单贡/双贡分别生成对应文案并回退 SEAT_NAMES', () => {
     expect(gdTributePreview(null, NAMES)).toBe('');
     expect(gdTributePreview([], NAMES)).toBe('');

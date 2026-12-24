@@ -22,6 +22,7 @@ const ROOM_PLAYING_MS = 3 * 60 * 60 * 1000; // 对局中房间无活动 3 小时
 const ROOM_SWEEP_INTERVAL = 60 * 1000;    // 僵尸房间扫描间隔
 const DISCONNECT_GRACE_MS = 90 * 1000;     // 对局中掉线保留座位 90 秒
 const HUMAN_TURN_MS = 25 * 1000;           // 真人回合超时
+const TRIBUTE_ACK_MS = 20 * 1000;          // 进贡/还贡环节等待真人确认上限（超时自动放行，防卡房）
 const OFFLINE_TURN_MS = 2500;              // 掉线玩家由 AI 快速接管
 const AI_THINK_MS = 700;
 const MAX_ROOMS = 200;                    // 全局房间硬上限
@@ -89,6 +90,8 @@ function createRoom(hostSeat, hostName, hostToken, clientIp = 'unknown') {
     difficulty: 'medium',
     aiTimer: null,
     turnTimer: null,
+    tributeTimer: null,
+    tributePending: null,
     disconnectTimers: [null, null, null, null],
     createdAt: now,
     lastActivityAt: now,
@@ -137,8 +140,58 @@ function broadcastState(room) {
 function clearTimers(room) {
   if (room.aiTimer) { clearTimeout(room.aiTimer); room.aiTimer = null; }
   if (room.turnTimer) { clearTimeout(room.turnTimer); room.turnTimer = null; }
+  if (room.tributeTimer) { clearTimeout(room.tributeTimer); room.tributeTimer = null; }
+  room.tributePending = null;
   for (let i = 0; i < 4; i++) {
     if (room.disconnectTimers[i]) { clearTimeout(room.disconnectTimers[i]); room.disconnectTimers[i] = null; }
+  }
+}
+
+// ===== 进贡 / 还贡确认门控 =====
+// 新一局带进贡/还贡（或抗贡）时，所有在线真人必须确认后，才开始 AI / 回合超时计时；
+// 未确认期间拒绝任何出牌/过牌，避免「进贡环节还没走完就直接出牌」。
+function clearTributeWait(room) {
+  if (room.tributeTimer) { clearTimeout(room.tributeTimer); room.tributeTimer = null; }
+  room.tributePending = null;
+}
+
+/** 进贡/还贡环节完成：清掉状态中的待确认标记 → 广播（重连/其他端不再重复弹确认）→ 开始回合计时 */
+function finishTributeWait(room) {
+  if (room.tributeTimer) { clearTimeout(room.tributeTimer); room.tributeTimer = null; }
+  room.tributePending = null;
+  if (room.state && room.state.tributeInfo) {
+    room.state = { ...room.state, tributeInfo: null };
+    broadcastState(room);
+  }
+  scheduleTurn(room);
+}
+
+function beginTributeWait(room) {
+  clearTributeWait(room);
+  const st = room.state;
+  if (!st || st.phase !== 'playing' || !st.tributeInfo) { scheduleTurn(room); return; }
+  const pending = new Set();
+  for (const p of room.seats) {
+    if (p && !p.isAI && p.online) pending.add(p.seat);
+  }
+  if (pending.size === 0) { finishTributeWait(room); return; }
+  room.tributePending = pending;
+  room.tributeTimer = setTimeout(() => {
+    room.tributeTimer = null;
+    if (room.tributePending) finishTributeWait(room);
+  }, TRIBUTE_ACK_MS);
+}
+
+function ackTribute(room, seat) {
+  if (!room.tributePending || !room.tributePending.has(seat)) return;
+  room.tributePending.delete(seat);
+  if (room.tributePending.size === 0) finishTributeWait(room);
+}
+
+/** 进贡等待期间该座位掉线/托管 → 不再等待它确认 */
+function releaseTributeSeat(room, seat) {
+  if (room.tributePending && room.tributePending.delete(seat) && room.tributePending.size === 0) {
+    finishTributeWait(room);
   }
 }
 
@@ -236,6 +289,7 @@ function fallbackPlay(st, seat) {
 
 /** 应用一手牌并广播新状态 */
 function applyAndAdvance(room, seat, cards) {
+  if (room.tributePending && room.tributePending.size > 0) return '请先确认进贡/还贡环节，确认后才能出牌';
   const st = room.state;
   const check = validatePlay(st, seat, cards);
   if (!check.ok) return check.reason || '非法出牌';
@@ -281,6 +335,7 @@ function autoMove(room, seat, difficulty) {
 
 /** 为当前回合安排定时器：AI 自动出牌 / 掉线托管 / 真人超时兜底 */
 function scheduleTurn(room) {
+  if (room.tributePending && room.tributePending.size > 0) return; // 进贡/还贡确认未完成：先不启动任何出牌计时
   if (room.aiTimer) { clearTimeout(room.aiTimer); room.aiTimer = null; }
   if (room.turnTimer) { clearTimeout(room.turnTimer); room.turnTimer = null; }
   const st = room.state;
@@ -355,7 +410,7 @@ function nextRound(room) {
   room.status = 'playing';
   broadcastRoom(room);
   broadcastState(room);
-  scheduleTurn(room);
+  beginTributeWait(room);
   return null;
 }
 
@@ -456,6 +511,7 @@ export function attachGuandan(ws, clientIp = 'unknown') {
     // 对局中：保留座位等待重连；超时或主动离开则交给 AI 托管
     p.online = false;
     p.ws = null;
+    releaseTributeSeat(room, seat); // 进贡/还贡确认等待期间掉线不再阻塞全桌
     broadcastRoom(room);
     if (graceful) {
       p.isAI = true;
@@ -592,6 +648,13 @@ export function attachGuandan(ws, clientIp = 'unknown') {
         if (!room || !isActiveSeat(room)) return true;
         const err = applyAndAdvance(room, ctx.seat, null);
         if (err) send(ws, { type: 'GD_ERROR', code: 'PASS_REJECTED', message: err });
+        return true;
+      }
+
+      case 'GD_TRIBUTE_ACK': {
+        // 客户端确认已阅读本局进贡/还贡（或抗贡）环节；全员确认后服务端才开始回合计时
+        if (!room || !isActiveSeat(room)) return true;
+        if (room.state && room.state.phase === 'playing') ackTribute(room, ctx.seat);
         return true;
       }
 

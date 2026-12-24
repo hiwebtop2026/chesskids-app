@@ -14,6 +14,22 @@ import {
 export const SEAT_NAMES = ['房主', '对手A', '队友', '对手B'];
 export function teamOf(seat: number): number { return seat === 0 || seat === 2 ? 0 : 1; }
 
+/** 单路进贡/还贡明细（given/back 为实际交换的牌；back 为 null 表示无可还牌） */
+export interface GDTributeExchange {
+  from: number;
+  to: number;
+  given: GCard;
+  back: GCard | null;
+}
+
+/** 新一局开局的进贡环节明细：抗贡时 exchanges 为空、payers 为抗贡方；leadSeat 为本局先手座位 */
+export interface GDTributeInfo {
+  anti: boolean;
+  payers: number[];
+  exchanges: GDTributeExchange[];
+  leadSeat: number;
+}
+
 // ================================================================
 // 联机状态（与 GuandanGame 的 GameState 同构，lastPlay 只保留 cards）
 // ================================================================
@@ -42,6 +58,8 @@ export interface GDGameState {
   tributePlan: { from: number; to: number }[] | null;
   /** 进贡/还贡提示（新一局开始时展示一次） */
   gongMessage: string;
+  /** 进贡/还贡结构化明细（仅在有进贡计划的下一局开局时非空；供「完成进贡与还贡后才能出牌」门控） */
+  tributeInfo?: GDTributeInfo | null;
   /** 各家剩余手牌数：服务端视角遮罩时用它代替被隐藏的 hands */
   handCounts?: number[];
 }
@@ -118,7 +136,7 @@ export function gdApplyTurn(prev: GDGameState, player: number, play: GCard[] | n
   // 安全修正：如果传入的 player 已经出完，直接推进到下一位活人，避免死循环
   if (finished.includes(player)) {
     const next = nextAliveSeat(player + 1, finished);
-    return { ...st, current: next, turnStart: next };
+    return { ...st, current: next, turnStart: next, tributeInfo: null };
   }
 
   if (play) {
@@ -183,7 +201,7 @@ export function gdApplyTurn(prev: GDGameState, player: number, play: GCard[] | n
         }
         return {
           ...st, hands, roundPass: [], roundPlays, roundEnded: false, finished, phase: 'over', winnerTeam, resultText,
-          level: newLevel, aStrikes, tributePlan, current: order[0], lastPlay: null, lastPlayBy: -1,
+          level: newLevel, aStrikes, tributePlan, current: order[0], lastPlay: null, lastPlayBy: -1, tributeInfo: null,
         };
       }
     }
@@ -192,7 +210,7 @@ export function gdApplyTurn(prev: GDGameState, player: number, play: GCard[] | n
     return {
       ...st, hands, finished,
       lastPlay: { player, cards: play }, lastPlayBy: player, roundPass: [], roundPlays, roundEnded: false,
-      current: nextSeat, turnStart: nextSeat,
+      current: nextSeat, turnStart: nextSeat, tributeInfo: null,
     };
   }
   // 不出
@@ -213,10 +231,10 @@ export function gdApplyTurn(prev: GDGameState, player: number, play: GCard[] | n
     }
     // 双重保险：freer 必须是活人
     if (finished.includes(freer)) freer = nextAliveSeat(freer + 1, finished);
-    return { ...st, hands, roundPass: [], roundPlays: [], roundEnded: true, roundId: st.roundId + 1, current: freer, lastPlay: null, lastPlayBy: freer };
+    return { ...st, hands, roundPass: [], roundPlays: [], roundEnded: true, roundId: st.roundId + 1, current: freer, lastPlay: null, lastPlayBy: freer, tributeInfo: null };
   }
   const nextSeat = nextAliveSeat(player + 1, finished);
-  return { ...st, hands, roundPass, roundPlays, current: nextSeat };
+  return { ...st, hands, roundPass, roundPlays, current: nextSeat, tributeInfo: null };
 }
 
 /** 下一局进贡预告文案（结算面板展示用；实际进贡/抗贡结果在下一局发牌后由 gongMessage 给出） */
@@ -235,9 +253,16 @@ export function gdTributePreview(
 }
 
 /** 牌面文案：大小王不带点数，避免 rankName(0) 生成「0小王 / 0大王」 */
-function cardText(c: GCard): string {
+export function gdCardText(c: GCard): string {
   if (c.k !== undefined) return c.k === 1 ? '大王' : '小王';
   return `${rankName(c.r)}${SUIT_SYMBOL[c.s] ?? ''}`;
+}
+
+/** 进贡环节稳定键：联机状态反复同步时用于判断「是否同一局的新进贡环节」，避免弹层重复弹出 */
+export function gdTributeKey(info: GDTributeInfo | null | undefined): string {
+  if (!info) return '';
+  if (info.anti) return `anti:${info.payers.join(',')}@${info.leadSeat}`;
+  return `${info.exchanges.map((e) => `${e.from}>${e.to}:${e.given.id}/${e.back ? e.back.id : '-'}`).join('|')}@${info.leadSeat}`;
 }
 
 export function gdNewGame(
@@ -259,12 +284,16 @@ export function gdNewGame(
   //   单贡由进贡者（末游）先出；双贡由进贡牌点数大者先出，同点由向头游进贡者先出
   let gong = '';
   let leadSeat = firstSeat;
+  let tributeInfo: GDTributeInfo | null = null;
   if (tributePlan && tributePlan.length > 0) {
+    tributeInfo = { anti: false, payers: [], exchanges: [], leadSeat: firstSeat };
     const payers = [...new Set(tributePlan.map((t) => t.from))];
     const bigJokerCount = payers.reduce((n, s) => n + hands[s].filter((c) => c.k === 1).length, 0);
     if (bigJokerCount >= 2) {
       // 抗贡后由上盘头游（tributePlan[0].to）先出
       leadSeat = tributePlan[0].to;
+      tributeInfo.anti = true;
+      tributeInfo.payers = payers;
       const payerNames = payers.map((s) => names[s] || SEAT_NAMES[s]).join('、');
       gong = `🔄 ${payerNames} ${payers.length > 1 ? '共' : ''}持有两张大王，抗贡！；`;
     } else {
@@ -302,22 +331,25 @@ export function gdNewGame(
           const back = to.splice(backIdx, 1)[0];
           to.push(given);
           from.push(back);
-          gong += `${names[t.from] || SEAT_NAMES[t.from]} 进贡 ${cardText(given)}，${names[t.to] || SEAT_NAMES[t.to]} 还贡 ${cardText(back)}；`;
+          tributeInfo.exchanges.push({ from: t.from, to: t.to, given, back });
+          gong += `${names[t.from] || SEAT_NAMES[t.from]} 进贡 ${gdCardText(given)}，${names[t.to] || SEAT_NAMES[t.to]} 还贡 ${gdCardText(back)}；`;
         } else {
           to.push(given);
-          gong += `${names[t.from] || SEAT_NAMES[t.from]} 进贡 ${cardText(given)}；`;
+          tributeInfo.exchanges.push({ from: t.from, to: t.to, given, back: null });
+          gong += `${names[t.from] || SEAT_NAMES[t.from]} 进贡 ${gdCardText(given)}；`;
         }
       }
       gong = `🔄 ${gong}`;
       // 未抗贡：由进贡方先出（单贡=末游；双贡=进贡牌点数大者，同点取 tributePlan[0].from）
       if (bestVal >= 0) leadSeat = bestFrom;
     }
+    tributeInfo.leadSeat = leadSeat;
   }
   const firstSeat2 = leadSeat;
   return {
     hands, level, current: firstSeat2, lastPlay: null, lastPlayBy: -1, turnStart: firstSeat2,
     finished: [], roundPass: [], roundPlays: [], roundEnded: false, roundId: 0, phase: 'playing', winnerTeam: null, resultText: '', playerNames: names,
-    aStrikes: keepStrikes, tributePlan: null, gongMessage: gong,
+    aStrikes: keepStrikes, tributePlan: null, gongMessage: gong, tributeInfo,
     handCounts: hands.map((h) => h.length),
   };
 }

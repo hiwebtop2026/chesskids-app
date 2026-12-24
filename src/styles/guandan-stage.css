@@ -1763,3 +1763,16 @@
   display: flex;
   justify-content: center;
 }
+
+/* ================= 进贡 / 还贡确认弹层 ================= */
+.gd3-stage .gd-tribute-overlay { z-index: 70; }
+.gd3-stage .gd-tribute-card { width: min(440px, 92vw); text-align: center; }
+.gd3-stage .gd-tribute-row {
+  background: rgba(232, 196, 119, 0.07);
+  border-color: rgba(232, 196, 119, 0.2);
+}
+.gd3-stage .gd-tribute-role { color: #cfd8d2; font-size: 12.5px; }
+.gd3-stage .gd-tribute-role b { color: #f4d79c; }
+.gd3-stage .gd-tribute-card-name { color: #ffe2ad; }
+.gd3-stage .gd-tribute-lead { color: #b9c9c1; }
+.gd3-stage .gd-tribute-lead b { color: #ffd54f; }

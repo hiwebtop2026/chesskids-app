@@ -11,6 +11,7 @@ import { openGameWindow } from '../utils/gameWindow';
 import { playGdBombEffect, playGdWinEffect } from '../utils/gdEffects';
 import { GuandanCardFace, describePlay } from '../components/GuandanCardFace';
 import { GuandanResultPanel } from '../components/GuandanResultPanel';
+import { GuandanTributeGate } from '../components/GuandanTributeGate';
 import {
   playGdSfx, gdVibrate, unlockGdAudio,
   isGdSfxOn, setGdSfxOn, isGdVibrateOn, setGdVibrateOn,
@@ -34,7 +35,8 @@ import {
 // 四人状态机统一从共享引擎导入（客户端 / 服务端共用）
 import {
   type GDOnlineState,
-  validateGDState, gdApplyTurn, gdNewGame, teamOf, SEAT_NAMES, gdTributePreview,
+  validateGDState, gdApplyTurn, gdNewGame, teamOf, SEAT_NAMES, gdTributePreview, gdTributeKey,
+  type GDTributeInfo,
 } from '../engine/guandan/room.ts';
 export * from '../engine/guandan/room.ts';
 
@@ -182,6 +184,12 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
   const [dealing, setDealing] = useState(false);
   const [thinkingSeat, setThinkingSeat] = useState<number | null>(null);
   const [invalidAt, setInvalidAt] = useState(0);
+  // 进贡/还贡确认门控：本端确认弹层 + 房主等待其他真人确认的座位
+  const [tributeGate, setTributeGate] = useState<GDTributeInfo | null>(null);
+  const [tributeSelfConfirmed, setTributeSelfConfirmed] = useState(false);
+  const tributeGateKeyRef = useRef('');
+  const [tributePendingSeats, setTributePendingSeats] = useState<number[]>([]);
+  const tributeBlockRef = useRef(false);
   const dealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastHandLenRef = useRef(0);
 
@@ -323,6 +331,43 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     sendAll({ type: 'STATE', state: st });
   }, [sendAll]);
 
+  // 进贡/还贡确认门控：新一局带 tributeInfo → 弹出确认；确认完成（状态标记清除）/结算 → 关闭
+  useEffect(() => {
+    if (!game || game.phase !== 'playing') {
+      if (game && game.phase === 'over') {
+        tributeGateKeyRef.current = '';
+        setTributeGate(null);
+        setTributeSelfConfirmed(false);
+        setTributePendingSeats([]);
+      }
+      return;
+    }
+    const info = game.tributeInfo ?? null;
+    if (!info) {
+      // 进贡/还贡环节已由全员确认完成（状态标记被清除）→ 关闭弹层
+      setTributeGate((prev) => (prev ? null : prev));
+      setTributeSelfConfirmed((prev) => (prev ? false : prev));
+      return;
+    }
+    const key = gdTributeKey(info);
+    if (tributeGateKeyRef.current === key) return;
+    tributeGateKeyRef.current = key;
+    setTributeSelfConfirmed(false);
+    setTributeGate(info);
+  }, [game]);
+
+  // 确认门控 / 等待其他真人确认期间：禁止本端出牌与房主侧 AI 调度
+  useEffect(() => {
+    tributeBlockRef.current = !!tributeGate || tributePendingSeats.length > 0;
+  }, [tributeGate, tributePendingSeats]);
+
+  // P2P 房主等待其他真人确认的兜底：15 秒未确认自动放行，避免房间卡死
+  useEffect(() => {
+    if (tributePendingSeats.length === 0) return;
+    const t = setTimeout(() => setTributePendingSeats([]), 15_000);
+    return () => clearTimeout(t);
+  }, [tributePendingSeats]);
+
   // ============ 房间事件 ============
   const onHostMessage = useCallback((conn: any, raw: string) => {
     let msg: any;
@@ -371,6 +416,11 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     } else if (msg.type === 'PLAY' || msg.type === 'PASS') {
       const seat = conn._gdSeat;
       if (seat === undefined) return;
+      // 进贡/还贡环节尚未全员确认：拒绝任何出牌/过牌
+      if (tributeBlockRef.current) {
+        try { conn.send(JSON.stringify({ type: 'ERROR', message: '请先完成进贡 / 还贡环节确认' })); } catch {}
+        return;
+      }
       setGame((prev) => {
         if (!prev || prev.phase !== 'playing' || prev.current !== seat) return prev;
         // 服务端严格校验：已出完玩家禁止出牌（双重防御）
@@ -392,6 +442,10 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
         broadcastState(next);
         return next;
       });
+    } else if (msg.type === 'TRIBUTE_ACK') {
+      const seat = conn._gdSeat;
+      if (seat === undefined) return;
+      setTributePendingSeats((prev) => (prev.includes(seat) ? prev.filter((s) => s !== seat) : prev));
     } else if (msg.type === 'LEAVE') {
       const idx = connsRef.current.indexOf(conn);
       if (idx >= 0) {
@@ -811,6 +865,10 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     setPlayers(playerNames);
 
     const st = gdNewGame(2, playerNames, Math.floor(Math.random() * 4));
+    tributeGateKeyRef.current = '';
+    setTributeGate(null);
+    setTributeSelfConfirmed(false);
+    setTributePendingSeats([]);
     setGame(st);
     broadcastState(st);
     setStatus('playing');
@@ -838,14 +896,48 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
       if (c._gdSeat !== undefined) names[c._gdSeat] = c._gdName || '玩家';
     }
     const st = gdNewGame(game.level, names, game.finished[0] ?? 0, game.aStrikes || 0, game.tributePlan);
+    // 新一局带进贡/还贡（或抗贡）环节：等待仍在线的人类来宾逐一确认后才允许出牌
+    if (st.tributeInfo) {
+      const pending = connsRef.current
+        .filter((c) => c && c._gdSeat !== undefined)
+        .map((c) => c._gdSeat as number);
+      setTributePendingSeats(pending);
+    } else {
+      setTributePendingSeats([]);
+    }
     setGame(st);
     broadcastState(st);
   }, [game, broadcastState, mySeat]);
+
+  // 本端确认完成进贡/还贡环节：服务端/房主侧回执；等全员确认后由状态清除标记再关闭弹层
+  const confirmTributeGate = useCallback(() => {
+    if (!tributeGate || tributeSelfConfirmed) return;
+    if (transportRef.current === 'server') {
+      serverRef.current?.tributeAck();
+    } else if (role === 'guest') {
+      sendToHost({ type: 'TRIBUTE_ACK' }).catch(() => {});
+    }
+    setTributeSelfConfirmed(true);
+  }, [tributeGate, tributeSelfConfirmed, role, sendToHost]);
+
+  // P2P 房主：本端已确认且所有真人来宾均已回执 → 清除状态标记并广播，全员弹层关闭
+  useEffect(() => {
+    if (transportRef.current !== 'p2p' || role !== 'host') return;
+    if (!tributeGate || !tributeSelfConfirmed || tributePendingSeats.length > 0) return;
+    setGame((prev) => {
+      if (!prev || prev.phase !== 'playing' || !prev.tributeInfo) return prev;
+      const next = { ...prev, tributeInfo: null };
+      broadcastState(next);
+      return next;
+    });
+  }, [tributeGate, tributeSelfConfirmed, tributePendingSeats, role, broadcastState]);
 
   // ============ 我的回合操作 ============
   // 严格判断是否轮到自己：必须是游戏中、是当前座位、未出完、手牌不为空
   const isMyTurn = !!game
     && game.phase === 'playing'
+    && !game.tributeInfo // 进贡/还贡环节尚未全员确认（状态标记未清除）→ 任何人不可出牌
+    && !tributeGate
     && game.current === mySeat
     && !game.finished.includes(mySeat)
     && game.hands[mySeat].length > 0;
@@ -966,10 +1058,10 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
 
   // 对手（含 AI 补位）思考中提示
   useEffect(() => {
-    if (!game || game.phase !== 'playing' || game.current === mySeat) { setThinkingSeat(null); return; }
+    if (!game || game.phase !== 'playing' || game.current === mySeat || tributeGate || game.tributeInfo) { setThinkingSeat(null); return; }
     setThinkingSeat(game.current);
     return () => setThinkingSeat(null);
-  }, [game?.current, game?.phase, mySeat]);
+  }, [game?.current, game?.phase, game?.tributeInfo, mySeat, tributeGate]);
 
   // 结算：胜负音效 + 胜利烟花（每局一次）
   const winFxRef = useRef(false);
@@ -1269,6 +1361,8 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     if (!game || game.phase !== 'playing') return;
     if (status !== 'playing') return;
     if (aiPlayers.length === 0) return;
+    // 进贡/还贡环节未确认（本端或仍有真人在确认）→ AI 不得抢先出牌
+    if (tributeGate || game.tributeInfo || tributePendingSeats.length > 0) return;
 
     const currentSeat = game.current;
     const aiPlayer = aiPlayers.find(ai => ai.seat === currentSeat);
@@ -1309,7 +1403,7 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     return () => {
       if (aiTimerRef.current) clearTimeout(aiTimerRef.current);
     };
-  }, [game?.current, game?.lastPlayBy, game?.hands, game?.finished, game?.level, game?.phase, role, status, aiPlayers, broadcastState]);
+  }, [game?.current, game?.lastPlayBy, game?.hands, game?.finished, game?.level, game?.phase, game?.tributeInfo, role, status, aiPlayers, broadcastState, tributeGate, tributePendingSeats]);
 
   // ============ 房主定期状态同步（每 3 秒重播，确保客户端状态不脱节） ============
   useEffect(() => {
@@ -2010,6 +2104,18 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
             </div>
           </div>
         </div>
+      )}
+
+      {/* 进贡/还贡确认门控：确认前禁止出牌（含 AI） */}
+      {game.phase === 'playing' && tributeGate && (
+        <GuandanTributeGate
+          info={tributeGate}
+          names={[0, 1, 2, 3].map((s) => seatLabel(s))}
+          level={game.level}
+          onConfirm={confirmTributeGate}
+          disabled={tributeSelfConfirmed}
+          confirmLabel={tributeSelfConfirmed ? '等待其他玩家确认进贡 / 还贡…' : '确认，开始出牌'}
+        />
       )}
 
       {/* 结算弹层：独立组件（名次榜 + 升级信息；联机无本地战绩档案） */}

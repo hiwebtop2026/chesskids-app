@@ -83,8 +83,6 @@ test('双赢（双下）结算：预览下一局两路进贡，点击开始下�
   expect(st0.tributePlan).toBeNull();
   expect(st0.current).toBe(1); // 两路同点(8 级牌)，由向头游进贡者（座位 1）先出
   expect(st0.hands.map((h: unknown[]) => h.length)).toEqual([27, 27, 27, 27]);
-  // 下一手是 AI（座位 1），其思考定时器已被冻结 → 先手不会被后续 AI 出牌掩盖
-  expect(await page.evaluate(() => (window as any).__gdPending.size)).toBeGreaterThan(0);
 
   const bar = page.locator('.gd-gong-bar');
   await expect(bar).toBeVisible();
@@ -94,6 +92,38 @@ test('双赢（双下）结算：预览下一局两路进贡，点击开始下�
   await expect(bar).not.toContainText('抗贡');
   await expect(bar).not.toContainText('0大王');
   await expect(bar).not.toContainText('0小王');
+
+  // 进贡/还贡确认门控：弹层展示两路交换牌明细；确认前 AI 不得自动出牌
+  const gate = page.locator('.gd-tribute-card');
+  await expect(gate).toBeVisible();
+  await expect(gate).toContainText('进贡 / 还贡环节');
+  await expect(gate.locator('.gd-tribute-row')).toHaveCount(2);
+  await expect(gate).toContainText('对手A');
+  await expect(gate).toContainText('8♦');
+  await expect(gate).toContainText('2♠');
+  await expect(gate).toContainText('8♣');
+  await expect(gate).toContainText('2♦');
+  await expect(gate).toContainText('对手A');
+  await expect(gate).toContainText('先出牌');
+  expect(await page.evaluate(() => (window as any).__gdPending.size)).toBe(0);
+
+  await gate.getByRole('button', { name: '确认，开始出牌' }).click();
+  await expect(gate).toHaveCount(0);
+  // 确认后 AI（座位 1）才被调度（思考定时器被冻结 → 先手不会被 AI 出牌掩盖）
+  expect(await page.evaluate(() => (window as any).__gdPending.size)).toBeGreaterThan(0);
+  await page.evaluate(() => {
+    const m = (window as any).__gdPending as Map<number, { fn: (...a: unknown[]) => void; args: unknown[] }>;
+    const it = m.entries().next();
+    if (!it.done) {
+      const [id, g] = it.value;
+      m.delete(id);
+      g.fn(...g.args);
+    }
+  });
+  await page.waitForTimeout(200);
+  const st1 = await getState(page);
+  expect(st1.current).not.toBe(1); // AI 已出牌推进
+  await expect(bar).toContainText('8♦'); // 提示条仍在
 });
 
 test('非双下（单贡）结算：末游向头游进贡最大非变牌，进贡者先出', async ({ page }) => {
@@ -121,4 +151,118 @@ test('非双下（单贡）结算：末游向头游进贡最大非变牌，进�
   await expect(bar).toBeVisible();
   await expect(bar).toContainText('对手B 进贡 A♥，你 还贡 2♠');
   await expect(bar).not.toContainText('抗贡');
+
+  // 确认门控：单贡一路明细，确认前 AI（座位 3）不得出牌
+  const gate = page.locator('.gd-tribute-card');
+  await expect(gate).toBeVisible();
+  await expect(gate.locator('.gd-tribute-row')).toHaveCount(1);
+  await expect(gate).toContainText('对手B');
+  await expect(gate).toContainText('A♥');
+  await expect(gate).toContainText('你');
+  await expect(gate).toContainText('2♠');
+  await expect(gate).toContainText('对手B 先出牌');
+  expect(await page.evaluate(() => (window as any).__gdPending.size)).toBe(0);
+
+  await gate.getByRole('button', { name: '确认，开始出牌' }).click();
+  await expect(gate).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__gdPending.size)).toBeGreaterThan(0);
+});
+
+test('截图名次（你头游/对手A二游/对手B三游/队友末游，打3升1级）：真实空手结算→下一局必先执行进贡/抗贡并显示提示条', async ({ page }) => {
+  // 非 test 模式：走真实随机发牌与正常 startNew 路径（不固定 seed/先手）
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(FREEZE_AI);
+  await page.goto('/?popup=gd-ai', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.gd3-stage.gd-table')).toBeVisible({ timeout: 20_000 });
+  await page.waitForFunction(() => !!(window as any).__GD_TEST_HOOKS__?.local?.inject);
+
+  // 真实结算态：四家手牌已出空（与截图一致），末游队友(2)向头游你(0)进贡
+  await page.evaluate((names) => {
+    (window as any).__GD_TEST_HOOKS__.local.inject({
+      patch: {
+        level: 4,
+        phase: 'over',
+        finished: [0, 1, 3, 2],
+        winnerTeam: null,
+        resultText: '升 1 级',
+        aStrikes: 0,
+        tributePlan: [{ from: 2, to: 0 }],
+        hands: [[], [], [], []],
+        current: 2,
+        lastPlay: null,
+        lastPlayBy: -1,
+        roundPlays: [],
+        roundPass: [],
+      },
+      selected: [],
+      names,
+      rng: 0.3,
+    });
+  }, NAMES);
+  await expect(page.locator('.gd-result-tribute')).toContainText('队友 向 你 进贡一张最大牌（红桃级牌除外）');
+
+  await page.getByRole('button', { name: '开始下一局' }).click();
+  const st0 = await getState(page);
+  expect(st0.level).toBe(4);
+  expect(st0.phase).toBe('playing');
+  expect(st0.hands.map((h: unknown[]) => h.length)).toEqual([27, 27, 27, 27]);
+  // 必须先完成发牌期的进贡/还贡或抗贡（gongMessage 非空，且提示条已上屏），不能静默直接开打
+  expect(st0.gongMessage).toContain('🔄');
+  const bar = page.locator('.gd-gong-bar');
+  await expect(bar).toBeVisible();
+  await expect(bar).toContainText(st0.gongMessage);
+  const anti = st0.gongMessage.includes('抗贡');
+  if (anti) {
+    expect(st0.current).toBe(0); // 抗贡：头游先出
+  } else {
+    expect(st0.gongMessage).toContain('队友 进贡');
+    expect(st0.gongMessage).toContain('你 还贡');
+    expect(st0.current).toBe(2); // 单贡未抗贡：进贡者队友先出
+  }
+
+  // 截图根因修复：开局必先弹出进贡/还贡（或抗贡）确认环节，确认前不允许任何人出牌
+  const gate = page.locator('.gd-tribute-card');
+  await expect(gate).toBeVisible();
+  if (anti) {
+    await expect(gate).toContainText('抗贡环节');
+    await expect(gate).toContainText('两张大王');
+    await expect(gate).toContainText('你 先出牌');
+  } else {
+    await expect(gate).toContainText('进贡 / 还贡环节');
+    await expect(gate).toContainText('队友');
+    await expect(gate).toContainText('你');
+    await expect(gate).toContainText('队友 先出牌');
+  }
+  await expect(page.locator('.gd-table')).toHaveClass(/gd-watching/);
+  expect(await page.evaluate(() => (window as any).__gdPending.size)).toBe(0); // AI 被门控阻塞
+
+  await gate.getByRole('button', { name: '确认，开始出牌' }).click();
+  await expect(gate).toHaveCount(0);
+  if (anti) {
+    // 抗贡后你（头游）先出：确认后立即轮到本人，不再是 watching
+    await expect(page.locator('.gd-table')).not.toHaveClass(/gd-watching/);
+    await expect(page.locator('.gd-turn-hint')).toContainText('轮到你出牌');
+  } else {
+    // 单贡后队友（AI，座位 2）先出：确认后才调度 AI 定时器
+    expect(await page.evaluate(() => (window as any).__gdPending.size)).toBeGreaterThan(0);
+    // 放行一手 AI 出牌（模拟截图「开始下一局后对手直接出牌」），进贡提示条必须仍在屏上
+    await page.evaluate(() => {
+      const m = (window as any).__gdPending as Map<number, { fn: (...a: unknown[]) => void; args: unknown[] }>;
+      const it = m.entries().next();
+      if (!it.done) {
+        const [id, g] = it.value;
+        m.delete(id);
+        g.fn(...g.args);
+      }
+    });
+    await page.waitForTimeout(250);
+    const st1 = await getState(page);
+    expect(st1.current).not.toBe(2);
+  }
+  expect((await getState(page)).gongMessage).toContain('🔄');
+  await expect(bar).toBeVisible();
+  const box = await bar.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.y).toBeGreaterThan(0);
+  expect(box!.height).toBeGreaterThan(16);
 });
