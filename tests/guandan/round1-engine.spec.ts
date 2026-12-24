@@ -12,8 +12,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGoBoard, goCountScore, type GoBoard } from '../../src/engine/go.ts';
 import {
   analyzePlay, allBeats, bombCandidates, bombCandidatesFull, canBeat, findSmallestBeat,
-  type GCard, type PlayInfo,
+  groupHand, type GCard, type PlayInfo,
 } from '../../src/engine/guandan/core.ts';
+import { deriveLastPlayInfo, evaluateSelection, nextHintSelection, GD_HINT_INITIAL_CYCLE } from '../../src/engine/guandan/selection.ts';
 import {
   GD_DEFAULT_PARAMS, getLearningProfile, recordGameResult,
   type GuandanLearningProfile,
@@ -414,5 +415,67 @@ describe('A-01/A-02 · 5/6 炸完整牌组与 canBeat 出口复验', () => {
     expect(hasBeat(nOf(8, 5))).toBe(true);         // 5 张 8 可压
     expect(hasBeat(nOf(8, 6))).toBe(true);         // 6 张 8 可压
     expect(hasBeat([c(0, 'J', 0), c(0, 'J', 0), c(0, 'J', 1), c(0, 'J', 1)])).toBe(true); // 王炸
+  });
+});
+
+// ================================================================
+// 对小王 / 对大王成对应大于级牌对（用户实机 bug 修复）
+// ================================================================
+describe('同王对：对小王(17) > 对级牌(16)，对大王(18) > 对小王(17)', () => {
+  const sJ1 = () => c(0, 'J', 0);
+  const sJ2 = () => c(0, 'J', 0);
+  const bJ1 = () => c(0, 'J', 1);
+  const bJ2 = () => c(0, 'J', 1);
+  const levelPair = () => [c(15, 'D'), c(15, 'C')]; // 打 2：r=15 级牌，key=16
+
+  it('analyzePlay：同小王/同大王识别为 PAIR，大小王混搭、变牌+王、三张王均不成对', () => {
+    const prev = analyzePlay(levelPair(), LEVEL)!;
+    expect(prev).toMatchObject({ type: 'PAIR', key: 16, size: 2 });
+
+    const smallPair = analyzePlay([sJ1(), sJ2()], LEVEL)!;
+    const bigPair = analyzePlay([bJ1(), bJ2()], LEVEL)!;
+    expect(smallPair).toMatchObject({ type: 'PAIR', key: 17, size: 2 });
+    expect(bigPair).toMatchObject({ type: 'PAIR', key: 18, size: 2 });
+    expect(canBeat(prev, smallPair)).toBe(true);   // 用户实机现场：对小王压对级牌 2
+    expect(canBeat(smallPair, bigPair)).toBe(true);
+    expect(canBeat(bigPair, smallPair)).toBe(false);
+
+    expect(analyzePlay([bJ1(), sJ1()], LEVEL)).toBeNull();        // 混搭不成对
+    expect(analyzePlay([wild(), sJ1()], LEVEL)).toBeNull();       // 变牌不可变王
+    expect(analyzePlay([sJ1(), sJ2(), c(0, 'J', 0)], LEVEL)).toBeNull(); // 三张王不成牌型
+    expect(analyzePlay([sJ1(), sJ2(), bJ1(), bJ2()], LEVEL))
+      .toMatchObject({ type: 'ROCKET', key: 19, size: 4 });        // 四张王仍是王炸
+  });
+
+  it('findSmallestBeat / allBeats / 提示与出牌按钮与引擎同口径', () => {
+    const pair2 = levelPair();
+    const prev = analyzePlay(pair2, LEVEL)!;
+    const smalls = [sJ1(), sJ2()];
+    const bigs = [bJ1(), bJ2()];
+    const hand = [...smalls, ...bigs, ...[7, 7, 7, 7].map((r) => c(r))];
+    const smallest = findSmallestBeat(hand, prev, LEVEL)!;
+    expect(ids(smallest)).toEqual(smalls.map((x) => x.id));
+
+    const beats = allBeats(hand, prev, LEVEL);
+    expect(beats.map((b) => analyzePlay(b, LEVEL)!.type)).toEqual(['PAIR', 'PAIR', 'BOMB', 'ROCKET']);
+    expect(beats.map((b) => analyzePlay(b, LEVEL)!.key)).toEqual([17, 18, 7, 19]); // 对小王→对大王→4炸7→王炸
+    expect(ids(beats[0])).toEqual(ids(smallest));
+    expect(ids(beats[1])).toEqual(bigs.map((x) => x.id));
+    for (const b of beats) expect(canBeat(prev, analyzePlay(b, LEVEL)!)).toBe(true);
+
+    const verdict = evaluateSelection(analyzePlay(smalls, LEVEL), deriveLastPlayInfo({ player: 0, cards: pair2 }, LEVEL));
+    expect(verdict).toEqual({ selBeats: true, canPlay: true });
+    const hint = nextHintSelection({
+      hand, level: LEVEL, lastPlay: { player: 0, cards: pair2 }, lastPlayBy: 0, cycle: GD_HINT_INITIAL_CYCLE,
+    });
+    expect(hint.selection).toEqual(smalls.map((x) => x.id));
+  });
+
+  it('一键理牌把同王对归入「对小王 / 对大王」组', () => {
+    const groups = groupHand([sJ1(), sJ2(), bJ1(), bJ2()], LEVEL, 3);
+    expect(groups.map((g) => [g.label, g.cards.length])).toEqual([
+      ['对大王', 2],
+      ['对小王', 2],
+    ]);
   });
 });
