@@ -28,7 +28,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  gdApplyTurn, gdNewGame, validateGDState, nextAliveSeat, type GDGameState,
+  gdApplyTurn, gdNewGame, validateGDState, nextAliveSeat, gdTributePreview, type GDGameState,
 } from '../../src/engine/guandan/room.ts';
 import {
   analyzePlay, buildDeck, shuffle, cardVal, isWild, type GCard,
@@ -93,23 +93,35 @@ function opponentDuoSettlement(level: number): GDGameState {
   return st;
 }
 
-/** 从同一确定性牌堆推演某座位应进贡的最大牌 / 应还贡的最小 ≤10 牌 */
-function expectedTribute(rngFactory: () => () => number, level: number, from: number, to: number) {
+/**
+ * 从同一确定性牌堆独立推演进贡结果（标准掼蛋口径）：
+ * - 抗贡：进贡方合计持有两张大王（单贡=末游一人；双下=下游两家合计）
+ * - 进贡：交出最大的一张非变牌（红桃级牌不进贡）
+ * - 还贡：受贡方还一张 ≤10 的牌（不含王与红桃级牌）
+ */
+function expectedTribute(rngFactory: () => () => number, level: number, plan: { from: number; to: number }[]) {
   const dealt: GCard[][] = [[], [], [], []];
   shuffle(buildDeck(), rngFactory()).forEach((card, i) => dealt[i % 4].push(card));
-  const f = dealt[from]; const t = dealt[to];
-  const anti = f.some((x) => isWild(x, level)) || f.filter((x) => x.k === 1).length >= 2;
-  if (anti) return { anti: true as const, given: null as GCard | null, back: null as GCard | null };
-  let maxIdx = 0;
-  for (let i = 1; i < f.length; i++) if (cardVal(f[i], level) > cardVal(f[maxIdx], level)) maxIdx = i;
-  let backIdx = -1;
-  for (let i = 0; i < t.length; i++) {
-    const x = t[i];
-    if (x.k === undefined && cardVal(x, level) <= 10 && !isWild(x, level)) {
-      if (backIdx < 0 || cardVal(x, level) < cardVal(t[backIdx], level)) backIdx = i;
+  const payers = [...new Set(plan.map((t) => t.from))];
+  const totalBigJokers = payers.reduce((n, s) => n + dealt[s].filter((x) => x.k === 1).length, 0);
+  const anti = totalBigJokers >= 2;
+  const pairs = plan.map((t) => {
+    const f = dealt[t.from]; const to = dealt[t.to];
+    let maxIdx = -1;
+    for (let i = 0; i < f.length; i++) {
+      if (isWild(f[i], level)) continue;
+      if (maxIdx < 0 || cardVal(f[i], level) > cardVal(f[maxIdx], level)) maxIdx = i;
     }
-  }
-  return { anti: false as const, given: f[maxIdx], back: backIdx >= 0 ? t[backIdx] : null };
+    let backIdx = -1;
+    for (let i = 0; i < to.length; i++) {
+      const x = to[i];
+      if (x.k === undefined && cardVal(x, level) <= 10 && !isWild(x, level)) {
+        if (backIdx < 0 || cardVal(x, level) < cardVal(to[backIdx], level)) backIdx = i;
+      }
+    }
+    return { from: t.from, to: t.to, given: maxIdx >= 0 ? f[maxIdx] : null, back: backIdx >= 0 ? to[backIdx] : null };
+  });
+  return { anti, totalBigJokers, hands: dealt, pairs };
 }
 
 // ================================================================
@@ -161,80 +173,186 @@ describe('双下 → 下一局进贡/还贡/抗贡（结算 tributePlan 与 gdNe
     expect(end.tributePlan).toEqual([{ from: 2, to: 1 }, { from: 0, to: 3 }]);
   });
 
-  it('两路正常进贡+还贡：牌张按「最大牌给出 / 最小 ≤10 牌还贡」转移，各 27 张不丢牌', () => {
-    const end = opponentDuoSettlement(5);
+  it('两路正常进贡+还贡：最大非变牌给出 / 最小 ≤10 牌还贡；红桃级牌不抗贡也不进贡', () => {
+    const end = opponentDuoSettlement(5); // level 8
     expect(end.level).toBe(8);
     const plan = end.tributePlan!;
-    const g = gdNewGame(end.level, NAMES, 0, end.aStrikes, plan, fixedZero());
+    const g = gdNewGame(end.level, NAMES, 1, end.aStrikes, plan, lcg(5));
 
-    // 文案：两路都出现「进贡」与「还贡」，且使用传入的 NAMES（单机旧文案逐字一致）
+    // 独立推演：seed 5 下游两家合计 0 张大王 → 不抗贡；座位 2 持红桃 8（变牌，牌值 16）
+    // 但最大非变牌是 A♥（14），故进贡 A♥ 而不是变牌；座位 0 进贡小王。
+    const exp = expectedTribute(() => lcg(5), end.level, plan);
+    expect(exp.anti).toBe(false);
+    expect(exp.totalBigJokers).toBe(0);
+    expect(exp.pairs[0].given).toMatchObject({ s: 'H', r: 14 });
+    expect(exp.pairs[1].given).toMatchObject({ s: 'J', k: 0 });
+
     expect(g.gongMessage.startsWith('🔄 ')).toBe(true);
     expect(g.gongMessage.match(/进贡/g)?.length).toBe(2);
     expect(g.gongMessage.match(/还贡/g)?.length).toBe(2);
-    expect(g.gongMessage).toContain('队友 进贡');
-    expect(g.gongMessage).toContain('你 进贡');
+    expect(g.gongMessage).not.toContain('抗贡');
+    expect(g.gongMessage).toContain('队友 进贡 A♥');
+    expect(g.gongMessage).toContain('你 进贡 小王');
     expect(g.gongMessage).toContain('对手A 还贡');
     expect(g.gongMessage).toContain('对手B 还贡');
+    expect(g.gongMessage).not.toMatch(/0[大小]王/); // 进贡王不再显示「0小王」
 
     // 牌张守恒与精确转移（期望值由独立推演固定牌堆得出，不复用 gdNewGame 结果）
     expect(g.hands.map((h) => h.length)).toEqual([27, 27, 27, 27]);
     expect(new Set(g.hands.flat().map((x) => x.id)).size).toBe(108);
-    for (const t of plan) {
-      const exp = expectedTribute(fixedZero, end.level, t.from, t.to);
-      expect(exp.anti).toBe(false);
-      expect(g.hands[t.to].some((x) => x.id === exp.given!.id)).toBe(true);
-      expect(g.hands[t.from].some((x) => x.id === exp.back!.id)).toBe(true);
-      expect(g.hands[t.from].some((x) => x.id === exp.given!.id)).toBe(false);
+    for (const p of exp.pairs) {
+      expect(g.hands[p.to].some((x) => x.id === p.given!.id)).toBe(true);
+      expect(g.hands[p.from].some((x) => x.id === p.back!.id)).toBe(true);
+      expect(g.hands[p.from].some((x) => x.id === p.given!.id)).toBe(false);
     }
-    // 无抗贡 → firstSeat 保持调用方传入值
+    // 未抗贡 → 双贡由进贡牌点数大者先出：你进贡小王(17) > 队友进贡 A♥(14)，故你（座位 0）先出
     expect(g.current).toBe(0);
     expect(g.turnStart).toBe(0);
     expect(g.aStrikes).toBe(end.aStrikes);
     expect(g.tributePlan).toBeNull();
   });
 
-  it('红桃级牌抗贡：两路免进贡、不产生「进贡」文案，且改由上盘头游先出', () => {
-    const end = opponentDuoSettlement(6); // → level 9，两个 from 座位均持红桃级牌
-    expect(end.level).toBe(9);
-    const plan = end.tributePlan!;
-    const g = gdNewGame(end.level, NAMES, 0, 0, plan, fixedZero());
+  it('下游合计两张大王 → 两路全部抗贡（免进贡不还贡、牌面原样），头游先出', () => {
+    // seed 8 = 两家各一张（1+1）；seed 41 = 一家独持两张（2+0）
+    for (const seed of [8, 41]) {
+      const end = opponentDuoSettlement(5); // level 8
+      const plan = end.tributePlan!;
+      const g = gdNewGame(end.level, NAMES, 0, 0, plan, lcg(seed));
+      const exp = expectedTribute(() => lcg(seed), end.level, plan);
+      expect(exp.anti).toBe(true);
+      expect(exp.totalBigJokers).toBe(2);
 
-    expect(g.gongMessage.match(/持有红桃级牌，抗贡！/g)?.length).toBe(2);
-    expect(g.gongMessage).not.toContain('进贡');
-    expect(g.hands.map((h) => h.length)).toEqual([27, 27, 27, 27]);
-    expect(new Set(g.hands.flat().map((x) => x.id)).size).toBe(108);
-    // 抗贡后继续由上盘头游 tributePlan[0].to 先出，覆盖传入的 firstSeat=0
-    expect(plan[0].to).toBe(1);
-    expect(g.current).toBe(1);
-    expect(g.turnStart).toBe(1);
+      expect(g.gongMessage).toContain('共持有两张大王，抗贡！');
+      expect(g.gongMessage).not.toContain('进贡');
+      expect(g.gongMessage).not.toContain('还贡');
+      expect(g.gongMessage).not.toContain('红桃级牌');
+      // 手牌原样未交换
+      expect(g.hands.map((h) => h.map((x) => x.id))).toEqual(exp.hands.map((h) => h.map((x) => x.id)));
+      expect(g.hands.map((h) => h.length)).toEqual([27, 27, 27, 27]);
+      // 抗贡后由上盘头游 tributePlan[0].to 先出，覆盖传入的 firstSeat=0
+      expect(plan[0].to).toBe(1);
+      expect(g.current).toBe(1);
+      expect(g.turnStart).toBe(1);
+    }
   });
 
-  it('两张大王抗贡 + 另一路正常进贡：两条分支同一局共存，firstSeat2 仍取 plan[0].to', () => {
-    const end = opponentDuoSettlement(5); // level 8
-    const plan = end.tributePlan!;
-    const g = gdNewGame(end.level, NAMES, 0, 0, plan, seed66());
+  it('names 缺省时回退 SEAT_NAMES，且不出现重复分号', () => {
+    const end = opponentDuoSettlement(5);
+    const g = gdNewGame(end.level, ['', '', '', ''], 0, 0, end.tributePlan, lcg(8));
+    expect(g.gongMessage).toContain(`${SEAT_NAMES[2]}、${SEAT_NAMES[0]} 共持有两张大王，抗贡！；`);
+    expect(g.gongMessage).not.toContain('；；');
+  });
+});
 
-    expect(g.gongMessage).toContain('队友 持有两张大王，抗贡！');
+// ================================================================
+// 2b. 非双下（单贡）：每局末游→头游都要进贡，不再只在双下时进贡
+// ================================================================
+describe('非双下结算 → 单贡（末游→头游）与下一局进贡/还贡/抗贡', () => {
+  it('普通 4 人出完 order [0,1,2,3]：产出单贡 tributePlan=[{from:3,to:0}]', () => {
+    const end = playInOrder(oneCardState(10, 0, [0, 1, 2, 3]), [0, 1, 2, 3]);
+    expect(end.phase).toBe('over');
+    expect(end.resultText).toBe('升 2 级');
+    expect(end.tributePlan).toEqual([{ from: 3, to: 0 }]);
+  });
+
+  it('单贡正常进贡+还贡：红桃级牌持有者进贡最大非变牌（A♥），末游（进贡者）先出', () => {
+    const plan = [{ from: 3, to: 0 }];
+    const g = gdNewGame(8, NAMES, 0, 1, plan, lcg(56));
+    const exp = expectedTribute(() => lcg(56), 8, plan);
+    expect(exp.anti).toBe(false);
+    expect(exp.pairs[0].given).toMatchObject({ s: 'H', r: 14 }); // 座位 3 持红桃 8（变牌）但不进贡它
+
     expect(g.gongMessage.match(/进贡/g)?.length).toBe(1);
     expect(g.gongMessage.match(/还贡/g)?.length).toBe(1);
+    expect(g.gongMessage).not.toContain('抗贡');
+    expect(g.gongMessage).toContain('对手B 进贡 A♥');
+    expect(g.gongMessage).toContain('你 还贡');
+    expect(g.gongMessage).not.toMatch(/0[大小]王/);
     expect(g.hands.map((h) => h.length)).toEqual([27, 27, 27, 27]);
     expect(new Set(g.hands.flat().map((x) => x.id)).size).toBe(108);
-
-    const anti = expectedTribute(seed66, end.level, plan[0].from, plan[0].to);
-    const normal = expectedTribute(seed66, end.level, plan[1].from, plan[1].to);
-    expect(anti.anti).toBe(true);
-    expect(normal.anti).toBe(false);
-    expect(g.hands[plan[1].to].some((x) => x.id === normal.given!.id)).toBe(true);
-    expect(g.hands[plan[1].from].some((x) => x.id === normal.back!.id)).toBe(true);
-    expect(g.current).toBe(1);
+    expect(g.hands[0].some((x) => x.id === exp.pairs[0].given!.id)).toBe(true);
+    expect(g.hands[3].some((x) => x.id === exp.pairs[0].back!.id)).toBe(true);
+    // 单贡未抗贡：由进贡者（末游 seat 3）先出，即使调用方传入 firstSeat=0（头游）
+    expect(g.current).toBe(3);
+    expect(g.turnStart).toBe(3);
   });
 
-  it('names 缺省时回退 SEAT_NAMES（归一化文案差异项：names[t.from] || SEAT_NAMES[t.from]）', () => {
-    const end = opponentDuoSettlement(6); // level 9 → 抗贡文案用到名字
-    const g = gdNewGame(end.level, ['', '', '', ''], 0, 0, end.tributePlan, fixedZero());
-    expect(g.gongMessage).toContain(`${SEAT_NAMES[2]} 持有红桃级牌，抗贡！`);
-    expect(g.gongMessage).toContain(`${SEAT_NAMES[0]} 持有红桃级牌，抗贡！`);
-    expect(g.gongMessage).not.toContain(' 持有红桃级牌，抗贡！；；');
+  it('单贡时末游独持两张大王 → 抗贡免进贡，头游先出', () => {
+    const g = gdNewGame(8, NAMES, 0, 0, [{ from: 3, to: 0 }], lcg(32));
+    expect(g.gongMessage).toContain('对手B 持有两张大王，抗贡！；');
+    expect(g.gongMessage).not.toContain('进贡');
+    expect(g.gongMessage).not.toContain('共持有');
+    expect(g.hands.map((h) => h.length)).toEqual([27, 27, 27, 27]);
+    expect(g.current).toBe(0);
+    expect(g.current).toBe(0);
+  });
+
+  it('进贡牌为大王时文案为「进贡 大王」而非「进贡 0大王」，且进贡者先出', () => {
+    const g = gdNewGame(8, NAMES, 1, 0, [{ from: 2, to: 1 }, { from: 0, to: 3 }], lcg(2));
+    expect(g.gongMessage).not.toContain('抗贡');
+    expect(g.gongMessage).toContain('你 进贡 大王');
+    expect(g.gongMessage).not.toMatch(/0[大小]王/);
+    // 你（座位 0）进贡大王，点数最大 → 你（座位 0）先出
+    expect(g.current).toBe(0);
+    expect(g.turnStart).toBe(0);
+  });
+
+  it('双贡进贡牌同点 → 由向头游进贡者（order[3]）先出', () => {
+    // seed 52：两路进贡方均交出小王（17 = 17），按规则由向头游进贡者（plan[0].from = seat 2）先出
+    const plan = [{ from: 2, to: 1 }, { from: 0, to: 3 }];
+    const g = gdNewGame(8, NAMES, 1, 0, plan, lcg(52));
+    const exp = expectedTribute(() => lcg(52), 8, plan);
+    expect(exp.anti).toBe(false);
+    expect(exp.pairs.map((p) => cardVal(p.given!, 8))).toEqual([17, 17]);
+    expect(g.gongMessage.match(/进贡 小王/g)?.length).toBe(2);
+    expect(g.current).toBe(2);
+    expect(g.turnStart).toBe(2);
+  });
+
+  it('多随机种子守恒：单贡/双贡/首局均保持 27×4 张、108 唯一牌、进贡方先手一致', () => {
+    for (const plan of [null, [{ from: 3, to: 0 }], [{ from: 2, to: 1 }, { from: 0, to: 3 }]] as ({ from: number; to: number }[] | null)[]) {
+      for (let seed = 1; seed <= 40; seed++) {
+        const g = gdNewGame(8, NAMES, 1, 0, plan, lcg(seed));
+        expect(g.hands.map((h) => h.length)).toEqual([27, 27, 27, 27]);
+        expect(new Set(g.hands.flat().map((x) => x.id)).size).toBe(108);
+        if (!plan) {
+          expect(g.gongMessage).toBe('');
+          expect(g.current).toBe(1);
+        } else if (g.gongMessage.includes('抗贡')) {
+          expect(g.gongMessage).not.toMatch(/进贡/);
+          expect(g.current).toBe(plan[0].to);
+        } else {
+          expect(g.gongMessage).toMatch(/进贡/);
+          const exp = expectedTribute(() => lcg(seed), 8, plan);
+          const vals = exp.pairs.map((p) => (p.given ? cardVal(p.given, 8) : -1));
+          const max = Math.max(...vals);
+          const lead = plan[vals.indexOf(max)].from; // 同点取先出现的向头游进贡者
+          expect(g.current).toBe(lead);
+        }
+      }
+    }
+  });
+});
+
+// ================================================================
+// 2c. 结算面板进贡预告文案 gdTributePreview
+// ================================================================
+describe('gdTributePreview 结算预告', () => {
+  it('无进贡计划返回空串；单贡/双贡分别生成对应文案并回退 SEAT_NAMES', () => {
+    expect(gdTributePreview(null, NAMES)).toBe('');
+    expect(gdTributePreview([], NAMES)).toBe('');
+
+    const single = gdTributePreview([{ from: 3, to: 0 }], NAMES);
+    expect(single).toContain('对手B 向 你 进贡一张最大牌（红桃级牌除外）');
+    expect(single).toContain('你 还贡一张 ≤10 的牌');
+    expect(single).toContain('两张大王可抗贡');
+
+    const double = gdTributePreview([{ from: 2, to: 1 }, { from: 0, to: 3 }], NAMES);
+    expect(double).toContain('队友 → 对手A、你 → 对手B 各进贡一张最大牌');
+    expect(double).toContain('两路进贡方合计持两张大王可抗贡');
+
+    const fallback = gdTributePreview([{ from: 3, to: 0 }], ['', '', '', '']);
+    expect(fallback).toContain(`${SEAT_NAMES[3]} 向 ${SEAT_NAMES[0]} 进贡`);
   });
 });
 

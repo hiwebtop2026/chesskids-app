@@ -35,7 +35,7 @@ import {
 export * from '../engine/guandan/core.ts';
 // M2 状态机归一：单机与联机共用 room.ts 的唯一状态类型 / 唯一回合引擎 / 唯一开局函数。
 import {
-  type GDGameState, gdApplyTurn, gdNewGame, nextAliveSeat, maskStateFor,
+  type GDGameState, gdApplyTurn, gdNewGame, nextAliveSeat, maskStateFor, gdTributePreview,
 } from '../engine/guandan/room.ts';
 // M2 核心归一：唯一 AI 决策入口 + 唯一选牌口径 + 共享提示 hook
 import { aiDecide } from '../engine/guandanAI';
@@ -265,9 +265,9 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     setSortMode('rank');
     levelBeforeRef.current = prevLevel ?? 2;
     const lv = prevLevel ?? 2;
-    // 先手：首局随机；重开时默认头游先出（可传 firstSeat 覆盖）。
-    // 发牌 + 双下进贡/还贡 + 抗贡（含抗贡后由上盘头游先出）统一交给 room.ts 的 gdNewGame，
-    // 其文案以 playerNames 为名，传入 NAMES 即与旧单机进贡提示逐字一致。
+    // 先手：首局随机（可传 firstSeat 覆盖）；有进贡计划时由 gdNewGame 按标准规则计算
+    // （抗贡→头游先出；单贡→末游先出；双贡→进贡牌大者先出，同点→向头游进贡者先出）。
+    // 发牌 + 进贡/还贡/抗贡统一交给 room.ts 的 gdNewGame。
     const testCfg = gdLocalTestConfig();
     const first = testCfg.enabled
       ? testCfg.firstSeat
@@ -1227,7 +1227,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
               </div>
               <div className="gd-rules-sec">
                 <b>接风与进贡</b>
-                <p>一家出完牌且无人能压时，由其队友接风获得出牌权；双下时上游向头游进贡最大牌（红桃级牌不进贡），头游还贡。</p>
+                <p>一家出完牌且无人能压时，由其队友接风获得出牌权；每局末游向头游进贡最大牌（红桃级牌不进贡），双下时三游另向二游进贡；受贡方还一张 ≤10 的牌，下游合计持有两张大王可抗贡。进贡后由进贡者先出（双下由进贡大牌者先出），抗贡则由头游先出。</p>
               </div>
               <div className="gd-rules-sec">
                 <b>打 A 与胜负</b>
@@ -1255,6 +1255,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
               seatNames={NAMES}
               profile={learningProfile}
               nextLabel="开始下一局"
+              tributePreview={gdTributePreview(game.tributePlan, NAMES)}
               onNext={() => startNew(game.level, game.aStrikes || 0, game.tributePlan, game.finished[0])}
             />
           </div>
