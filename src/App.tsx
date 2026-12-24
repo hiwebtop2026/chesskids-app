@@ -11,6 +11,7 @@ import {
 import { useProgressStore } from './store';
 import { isWeChatBrowser } from './utils/wechat';
 import { isImmersive, exitFullscreen } from './utils/fullscreen';
+import { clearAllImmersive } from './utils/bodyState';
 import { isStandaloneMode } from './utils/standalone';
 import { readPopupKind } from './utils/gameWindow';
 
@@ -148,12 +149,24 @@ function parseUrlParams(): { game: GameType; tab: TabKey; room: string } | null 
     detectedGame = 'chess';
   }
 
-  const tab = detectedGame === 'xiangqi' ? 'xq-online' as TabKey
-    : detectedGame === 'go' ? 'go-online' as TabKey
-    : detectedGame === 'gomoku' ? 'gomoku-online' as TabKey
-    : detectedGame === 'guandan' ? 'gd-online' as TabKey
-    : 'online' as TabKey;
-  return { game: detectedGame, tab, room: roomUpper };
+  return { game: detectedGame, tab: roomTabFor(detectedGame), room: roomUpper };
+}
+
+/** 分享链接房间号对应的联机 tab */
+function roomTabFor(game: GameType): TabKey {
+  return game === 'xiangqi' ? 'xq-online'
+    : game === 'go' ? 'go-online'
+    : game === 'gomoku' ? 'gomoku-online'
+    : game === 'guandan' ? 'gd-online'
+    : 'online';
+}
+
+/** 清除分享链接的 room/game 参数，避免刷新时重复触发自动加入或微信引导 */
+function clearRoomUrlParams(): void {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('room');
+  url.searchParams.delete('game');
+  window.history.replaceState({}, '', url.toString());
 }
 
 /**
@@ -270,28 +283,38 @@ const App: React.FC = () => {
     if (parsed) {
       // 检测是否在微信内置浏览器中打开
       if (isWeChatBrowser()) {
-        // 在微信中：显示引导页，提示用户在浏览器中打开
+        // 在微信中：显示引导页，提示用户在浏览器中打开。
+        // B-01：延迟清除 room/game 参数直到引导关闭——
+        // WeChatGuide 复制的链接直接取自 window.location.href，参数若提前清掉，
+        // 用户按引导「在浏览器中打开」也无法自动加入房间。
         setWeChatRoom(parsed.room);
         setWeChatGame(parsed.game);
         setShowWeChatGuide(true);
-        // 清除 URL 参数，避免刷新时重复触发
-        const url = new URL(window.location.href);
-        url.searchParams.delete('room');
-        url.searchParams.delete('game');
-        window.history.replaceState({}, '', url.toString());
       } else {
         // 非微信环境：正常自动进入房间
         setGameType(parsed.game);
         setActiveTab(parsed.tab);
         setAutoRoom(parsed.room);
-        // 清除 URL 参数，避免刷新时重复触发
-        const url = new URL(window.location.href);
-        url.searchParams.delete('room');
-        url.searchParams.delete('game');
-        window.history.replaceState({}, '', url.toString());
+        clearRoomUrlParams();
       }
     }
   }, []);
+
+  /** B-01：关闭微信引导后清 URL 参数，但保留房间状态供首页「返回房间」入口使用 */
+  const closeWeChatGuide = useCallback(() => {
+    setShowWeChatGuide(false);
+    clearRoomUrlParams();
+  }, []);
+
+  /** B-01：微信内放弃引导后仍可从首页直接进入该房间 */
+  const resumeWeChatRoom = useCallback(() => {
+    if (!weChatRoom) return;
+    setGameType(weChatGame);
+    setActiveTab(roomTabFor(weChatGame));
+    setAutoRoom(weChatRoom);
+    setShowWeChatGuide(false);
+    clearRoomUrlParams();
+  }, [weChatRoom, weChatGame]);
 
   /** 首页选择棋类，进入对应模块 */
   const selectGame = (type: GameType) => {
@@ -301,7 +324,7 @@ const App: React.FC = () => {
 
   /** 返回首页（重新选择棋类）—— 任何来源的回首页都必须先成对清掉浮动态/沉浸态/真全屏 */
   const goHome = () => {
-    document.body.classList.remove('gd-float-active');
+    clearAllImmersive();
     try { exitFullscreen(); } catch { /* 忽略：幂等兜底 */ }
     setGameType(null);
     // 清除自动加入的房间，避免返回首页后再进联机时重复加入旧房间
@@ -350,7 +373,7 @@ const App: React.FC = () => {
   if (popupKind) {
     const exitPopup = () => {
       // 与站内退出共用同一套清理：浮动态 / 沉浸 / 真全屏先归零再导航
-      document.body.classList.remove('gd-float-active');
+      clearAllImmersive();
       try { exitFullscreen(); } catch { /* 忽略 */ }
       const url = new URL(window.location.href);
       url.searchParams.delete('popup');
@@ -461,6 +484,14 @@ const App: React.FC = () => {
           </div>
         )}
 
+        {/* B-01：微信引导关闭后保留可见的房间入口，避免分享链接进入后无路可回 */}
+        {weChatRoom && !showWeChatGuide && (
+          <div className="wechat-room-resume" role="status">
+            <span>📩 房间 {weChatRoom.replace(/^[CXWG]-/, '')} 等待加入</span>
+            <button type="button" onClick={resumeWeChatRoom}>进入房间 →</button>
+          </div>
+        )}
+
         {isNational && (
           <div className="national-banner" role="banner">
             <span className="nb-lantern">🏮</span>
@@ -470,7 +501,19 @@ const App: React.FC = () => {
         )}
 
         {skinOpen && (
-          <div className="skin-modal-mask" onClick={() => setSkinOpen(false)}>
+          <div
+            className="skin-modal-mask"
+            role="button"
+            tabIndex={0}
+            aria-label="关闭皮肤弹窗"
+            onClick={() => setSkinOpen(false)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setSkinOpen(false);
+              }
+            }}
+          >
             <div
               className="skin-modal"
               role="dialog"
@@ -596,7 +639,7 @@ const App: React.FC = () => {
           <WeChatGuide
             roomCode={weChatRoom}
             gameType={weChatGame}
-            onClose={() => setShowWeChatGuide(false)}
+            onClose={closeWeChatGuide}
           />
         )}
       </div>
@@ -665,7 +708,19 @@ const App: React.FC = () => {
 
       {/* 皮肤选择弹窗 */}
       {skinOpen && (
-        <div className="skin-modal-mask" onClick={() => setSkinOpen(false)}>
+        <div
+          className="skin-modal-mask"
+          role="button"
+          tabIndex={0}
+          aria-label="关闭皮肤弹窗"
+          onClick={() => setSkinOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setSkinOpen(false);
+            }
+          }}
+        >
           <div
             className="skin-modal"
             role="dialog"
@@ -721,7 +776,7 @@ const App: React.FC = () => {
         <WeChatGuide
           roomCode={weChatRoom}
           gameType={weChatGame}
-          onClose={() => setShowWeChatGuide(false)}
+          onClose={closeWeChatGuide}
         />
       )}
       <StandaloneGuide />

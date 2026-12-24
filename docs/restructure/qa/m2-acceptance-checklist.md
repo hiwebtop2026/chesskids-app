@@ -148,7 +148,7 @@
 | 文案差异 6 处的产品决策 | 用户未拍板，golden 用例是基线锁定不是「认可」 | §7 |
 | Playtest 签收（新玩家体验 / 中盘系统 / 难度曲线） | M2a 报告 §4 遗留 | M2 收口时补一次结构化 Playtest 报告 |
 | Playwright 多轮 flaky 稳定性（连跑 3 轮） | M2a 报告 §4 遗留 | 本轮**两轮独立运行均 EXIT=0**（一轮完整 41 passed 输出，另一轮仅退出码留痕）；建议 CI 前补第 3 轮确认无抖动 |
-| `vitest` 未配 coverage provider / 阈值 | 《QA 方案》§3.2 目标 80%（引擎层）未落地 | 后续立项补 `@vitest/coverage-v8` |
+| `vitest` coverage provider / 阈值（**事实更新，G10 已闭环**） | 原为「未配 coverage provider / 阈值」；现 `vitest.config.ts:21-36` 已配 `@vitest/coverage-v8` 与四维 80% 阈值，实测 94.26 / 94.02 / 93.24 / 94.26（分母为掼蛋引擎 5 文件，见 `m2-closeout-gate-review.md` §4.3 C-5） | 历史缺口已闭环；全仓其它模块不在该分母内 |
 | 三端矩阵（Electron / iPad 真机 / WebKit）、`desktop:smoke`、弱网/微信内核 | 《QA 方案》§3.3/§4.3 未闭环 | 长期挂「待验证」，不并入 M2B |
 
 ---

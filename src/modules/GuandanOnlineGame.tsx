@@ -18,6 +18,7 @@ import {
 import '../styles/guandan-stage.css';
 import { loadPeerJS, reloadPeerJS } from '../utils/peerjsLoader';
 import { GuandanServerClient, type GDServerPlayer } from '../utils/guandanServerClient';
+import { isP2PFallbackEnabled } from '../utils/netConfig';
 // 纯规则/常量统一从共享引擎导入（不再从单机模块反向 import，联机包体不再带入单机 AI）
 import {
   type GCard, analyzePlay, canBeat, cardVal, rankName, groupHand, allBeats,
@@ -141,6 +142,10 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
   const serverRef = useRef<GuandanServerClient | null>(null);
   const p2pJoinRef = useRef<((code: string) => void) | null>(null);
   const connectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 服务端建房/入房请求是否已发出且尚未收到 GD_WELCOME / GD_STATE 应答 */
+  const awaitingWelcomeRef = useRef(false);
+  /** 服务端是否曾对本次连接给出房间应答 */
+  const serverAckRef = useRef(false);
   const clearConnectTimer = useCallback(() => {
     if (connectTimerRef.current) { clearTimeout(connectTimerRef.current); connectTimerRef.current = null; }
   }, []);
@@ -200,13 +205,32 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     setPlayers(names);
   }, []);
 
+  /** 统一降级入口：受 VITE_DISABLE_P2P 约束，并彻底放弃服务端通道避免双活 */
+  const fallbackToP2P = useCallback((noticeText: string, detail?: string): boolean => {
+    awaitingWelcomeRef.current = false;
+    if (!isP2PFallbackEnabled()) {
+      setTransport('server'); transportRef.current = 'server';
+      setStatus('error');
+      setNotice('服务器不可用且已禁用 P2P 兜底，请检查网络或对局服务器后重试');
+      setErrorDetail(detail || noticeText);
+      return false;
+    }
+    setTransport('p2p'); transportRef.current = 'p2p';
+    setNotice(noticeText);
+    serverRef.current?.abandon();
+    return true;
+  }, []);
+
   const ensureServer = useCallback(() => {
     if (serverRef.current) return serverRef.current;
     const client = new GuandanServerClient({
       onWelcome: (m) => {
         clearConnectTimer();
+        awaitingWelcomeRef.current = false;
+        serverAckRef.current = true;
         setTransport('server'); transportRef.current = 'server';
         setRoomCode(m.roomCode);
+        roomCodeRef.current = m.roomCode;
         setMySeat(m.seat);
         mySeatRef.current = m.seat;
         applyServerPlayers(m.players);
@@ -222,6 +246,8 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
       },
       onState: (m) => {
         clearConnectTimer();
+        awaitingWelcomeRef.current = false;
+        serverAckRef.current = true;
         // 服务端下发的已是对应座位视角（对手手牌为空、仅有 handCounts），不可再做本地"补全"
         setGame(m.state);
         setStatus('playing');
@@ -235,11 +261,15 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
       },
       onError: (m) => {
         clearConnectTimer();
+        awaitingWelcomeRef.current = false;
         if (m.code === 'ROOM_NOT_FOUND' && roleRef.current === 'guest' && transportRef.current === 'server') {
-          // 6 位房间号可能是旧版 P2P 房间：自动降级
-          setTransport('p2p'); transportRef.current = 'p2p';
-          setNotice('服务器上未找到该房间，正在尝试 P2P 直连…');
+          // 6 位房间号可能是旧版 P2P 房间：按 P2P 开关自动降级
+          if (!fallbackToP2P('服务器上未找到该房间，正在尝试 P2P 直连…', 'ROOM_NOT_FOUND')) return;
           p2pJoinRef.current?.(roomCodeRef.current);
+          return;
+        }
+        if (m.code === 'SERVER_CLOSING') {
+          setNotice(m.message || '服务器已关闭');
           return;
         }
         setNotice(m.message || '服务器错误');
@@ -251,7 +281,7 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     });
     serverRef.current = client;
     return client;
-  }, [applyServerPlayers, clearConnectTimer]);
+  }, [applyServerPlayers, clearConnectTimer, fallbackToP2P]);
 
   // ============ 复制房间号 ============
   const copyRoomCode = useCallback(() => {
@@ -471,8 +501,12 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     setRole('host');
     setStatus('connecting');
     setErrorDetail('');
+    setRoomCode('');
+    roomCodeRef.current = '';
     setNotice('正在连接游戏服务器…');
     setPlayers(['房主', '', '', '']);
+    awaitingWelcomeRef.current = true;
+    serverAckRef.current = false;
     try {
       const server = ensureServer();
       await server.connect(2500);
@@ -482,20 +516,15 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
       server.createRoom('房主');
       clearConnectTimer();
       connectTimerRef.current = setTimeout(() => {
-        if (transportRef.current === 'server' && !roomCodeRef.current) {
-          setNotice('创建房间超时，已切换 P2P 直连模式');
-          setTransport('p2p');
-          transportRef.current = 'p2p';
-          void createRoomP2P();
+        if (transportRef.current === 'server' && awaitingWelcomeRef.current && !serverAckRef.current) {
+          if (fallbackToP2P('创建房间超时，已切换 P2P 直连模式')) void createRoomP2P();
         }
       }, 5000);
     } catch {
-      setTransport('p2p');
-      transportRef.current = 'p2p';
-      setNotice('游戏服务器不可用，已切换 P2P 直连模式');
+      if (!fallbackToP2P('游戏服务器不可用，已切换 P2P 直连模式')) return;
       await createRoomP2P();
     }
-  }, [ensureServer, createRoomP2P]);
+  }, [ensureServer, createRoomP2P, fallbackToP2P]);
 
   /** 尝试在指定信令节点创建房间 */
   async function tryCreateRoom(code: string, serverIdx: number): Promise<{ success: boolean; error?: any }> {
@@ -604,13 +633,22 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     const c = code.trim().toUpperCase();
     if (!c) return;
     setRoomCode(c);
+    roomCodeRef.current = c;
     setRole('guest');
     setStatus('connecting');
     setErrorDetail('');
     setGame(null);
+    awaitingWelcomeRef.current = false;
+    serverAckRef.current = false;
 
     // 7 位房间号是旧版 P2P 房间（6 位码 + 信令节点号），直接走 P2P
     if (c.length === 7) {
+      if (!isP2PFallbackEnabled()) {
+        setStatus('error');
+        setNotice('旧版 7 位 P2P 房间已被禁用，请使用服务器 6 位房间号');
+        setErrorDetail('VITE_DISABLE_P2P');
+        return;
+      }
       setTransport('p2p');
       transportRef.current = 'p2p';
       await joinRoomP2P(c);
@@ -618,6 +656,7 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     }
 
     setNotice('正在连接游戏服务器…');
+    awaitingWelcomeRef.current = true;
     try {
       const server = ensureServer();
       await server.connect(2500);
@@ -628,20 +667,15 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
       server.joinRoom(c, myNameRef.current);
       clearConnectTimer();
       connectTimerRef.current = setTimeout(() => {
-        if (transportRef.current === 'server' && !roomCodeRef.current) {
-          setNotice('加入房间超时，已切换 P2P 直连模式');
-          setTransport('p2p');
-          transportRef.current = 'p2p';
-          void joinRoomP2P(c);
+        if (transportRef.current === 'server' && awaitingWelcomeRef.current && !serverAckRef.current) {
+          if (fallbackToP2P('加入房间超时，已切换 P2P 直连模式')) void joinRoomP2P(c);
         }
       }, 5000);
     } catch {
-      setTransport('p2p');
-      transportRef.current = 'p2p';
-      setNotice('游戏服务器不可用，已切换 P2P 直连模式');
+      if (!fallbackToP2P('游戏服务器不可用，已切换 P2P 直连模式')) return;
       await joinRoomP2P(c);
     }
-  }, [ensureServer, joinRoomP2P]);
+  }, [ensureServer, joinRoomP2P, fallbackToP2P]);
 
   useEffect(() => { p2pJoinRef.current = (code: string) => { void joinRoomP2P(code); }; }, [joinRoomP2P]);
 

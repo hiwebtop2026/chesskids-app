@@ -222,7 +222,8 @@
   npm run lint
   npm run build
   npx vitest run
-  npx playwright test tests/e2e/m1-layout.spec.ts --reporter=line
+  npx vitest run --coverage
+  npx playwright test tests/guandan/m1-layout.spec.ts --reporter=line
   npx playwright test tests/e2e/m2c-interaction.spec.ts --reporter=line --workers=1
   npx playwright test tests/e2e/m3-standalone-exit.spec.ts --reporter=line
   npx playwright test tests/e2e/m2c-parity-harness.spec.ts --reporter=line

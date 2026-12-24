@@ -57,10 +57,12 @@ export const useProgressStore = create<ProgressState>()(
         let newLevel = progress.level;
         let newXp = progress.xp + amount;
 
-        // 检查升级
-        while (newXp >= progress.xpToNextLevel) {
-          newXp -= progress.xpToNextLevel;
+        // 检查升级：每升一级需按新等级重算下一级阈值，避免大额经验只升一级
+        let xpToNext = progress.xpToNextLevel;
+        while (newXp >= xpToNext) {
+          newXp -= xpToNext;
           newLevel++;
+          xpToNext = xpForLevel(newLevel + 1);
         }
 
         set({
@@ -69,7 +71,7 @@ export const useProgressStore = create<ProgressState>()(
             level: newLevel,
             levelTitle: getLevelTitle(newLevel),
             xp: newXp,
-            xpToNextLevel: xpForLevel(newLevel + 1),
+            xpToNextLevel: xpToNext,
             totalXp: newTotalXp,
           },
         });

@@ -1432,51 +1432,53 @@ export const ThreeJSChessBoard: React.FC<ThreeJSChessBoardProps> = ({
     };
     animate();
 
-    // ===== 测试场景调试 API（挂到 window，供控制台或自动化测试调用）=====
-    // 用法：
+    // ===== 测试场景调试 API（DEV 编译期门控；生产构建 import.meta.env.DEV=false，整段不生效）=====
+    // 用法（仅开发环境）：
     //   __CHESS_DEBUG.setCamera({ distance: 4.2, angleDeg: 0, pitchDeg: 42 }) // 马头特写视角
     //   __CHESS_DEBUG.rotateTo(0);   // 转到右前 0° 并停止
     //   __CHESS_DEBUG.spin(true);    // 启动持续旋转
     //   __CHESS_DEBUG.spin(false);   // 停止旋转
-    (window as any).__CHESS_DEBUG = {
-      /** 设置相机球面坐标（angleDeg 为水平角度，0=右前（马头右前方），90=正左方，180=后颈，270=右方 */
-      setCamera: (opts: { distance?: number; angleDeg?: number; pitchDeg?: number; target?: [number, number, number] }) => {
-        if (opts.distance != null) cameraDistance = Math.max(3, Math.min(25, opts.distance));
-        if (opts.angleDeg != null) {
-          cameraAngleX = opts.angleDeg * Math.PI / 180;
-          autoRotateTarget = 0; autoRotateSpeed = 0;
-        }
-        if (opts.pitchDeg != null) cameraAngleY = Math.max(0.15, Math.min(Math.PI / 2 - 0.05, opts.pitchDeg * Math.PI / 180));
-        if (opts.target) {
-          cameraTargetX = opts.target[0];
-          cameraTargetY = opts.target[1];
-          cameraTargetZ = opts.target[2];
-        }
-        updateCameraFromSpherical();
-        return { cameraDistance, cameraAngleX, cameraAngleY, cameraTargetX, cameraTargetY, cameraTargetZ };
-      },
-      /** 平滑旋转到指定角度（度） */
-      rotateTo: (angleDeg: number, speed = 0.06) => {
-        autoRotateTarget = angleDeg;
-        autoRotateSpeed = speed;
-      },
-      /** 启动/停止持续自由旋转 */
-      spin: (enable: boolean, speedDegPerFrame = 0.9) => {
-        autoRotateTarget = enable ? -1 : 0;
-        autoRotateSpeed = enable ? speedDegPerFrame * Math.PI / 180 : 0;
-      },
-      /** 立即获取当前相机状态 */
-      getState: () => ({
-        cameraDistance,
-        cameraAngleXDeg: cameraAngleX * 180 / Math.PI,
-        cameraAngleYDeg: cameraAngleY * 180 / Math.PI,
-      }),
-      scene,
-      camera,
-      renderer,
-      boardGroup,
-      piecesGroup,
-    };
+    if (import.meta.env.DEV) {
+      (window as any).__CHESS_DEBUG = {
+        /** 设置相机球面坐标（angleDeg 为水平角度，0=右前（马头右前方），90=正左方，180=后颈，270=右方 */
+        setCamera: (opts: { distance?: number; angleDeg?: number; pitchDeg?: number; target?: [number, number, number] }) => {
+          if (opts.distance != null) cameraDistance = Math.max(3, Math.min(25, opts.distance));
+          if (opts.angleDeg != null) {
+            cameraAngleX = opts.angleDeg * Math.PI / 180;
+            autoRotateTarget = 0; autoRotateSpeed = 0;
+          }
+          if (opts.pitchDeg != null) cameraAngleY = Math.max(0.15, Math.min(Math.PI / 2 - 0.05, opts.pitchDeg * Math.PI / 180));
+          if (opts.target) {
+            cameraTargetX = opts.target[0];
+            cameraTargetY = opts.target[1];
+            cameraTargetZ = opts.target[2];
+          }
+          updateCameraFromSpherical();
+          return { cameraDistance, cameraAngleX, cameraAngleY, cameraTargetX, cameraTargetY, cameraTargetZ };
+        },
+        /** 平滑旋转到指定角度（度） */
+        rotateTo: (angleDeg: number, speed = 0.06) => {
+          autoRotateTarget = angleDeg;
+          autoRotateSpeed = speed;
+        },
+        /** 启动/停止持续自由旋转 */
+        spin: (enable: boolean, speedDegPerFrame = 0.9) => {
+          autoRotateTarget = enable ? -1 : 0;
+          autoRotateSpeed = enable ? speedDegPerFrame * Math.PI / 180 : 0;
+        },
+        /** 立即获取当前相机状态 */
+        getState: () => ({
+          cameraDistance,
+          cameraAngleXDeg: cameraAngleX * 180 / Math.PI,
+          cameraAngleYDeg: cameraAngleY * 180 / Math.PI,
+        }),
+        scene,
+        camera,
+        renderer,
+        boardGroup,
+        piecesGroup,
+      };
+    }
 
     // --- 清理 ---
     return () => {
@@ -1499,8 +1501,8 @@ export const ThreeJSChessBoard: React.FC<ThreeJSChessBoardProps> = ({
       window.removeEventListener('resize', handleResize);
       resizeObserver.disconnect();
 
-      // 清理调试 API，避免残留引用泄漏场景/渲染器
-      if ((window as any).__CHESS_DEBUG) {
+      // 清理调试 API，避免残留引用泄漏场景/渲染器（与 DEV 门控赋值配对）
+      if (import.meta.env.DEV && (window as any).__CHESS_DEBUG) {
         delete (window as any).__CHESS_DEBUG;
       }
 

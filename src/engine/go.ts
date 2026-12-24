@@ -160,7 +160,7 @@ export function isGoGameOver(s: GoGameState): boolean {
 
 /**
  * 数子法胜负（中国规则，黑贴 3¾ 子）：
- * 双方 pass 后，数黑方（子 + 领地）——黑 ≥ 184.5 则黑胜。
+ * 双方 pass 后，数黑方（子 + 领地）——门槛随棋盘尺寸派生（19 路黑 ≥ 184.5 则黑胜）。
  * 简化领地判定：把"仅被一方包围的空点"计为该方领地（四邻同色连通），其余空点不算。
  */
 export function goCountScore(b: GoBoard): { black: number; white: number; blackWins: boolean; territory: GoBoard } {
@@ -209,9 +209,14 @@ export function goCountScore(b: GoBoard): { black: number; white: number; blackW
       else if (b[r][c] === 'w') whiteStones++;
     }
   }
+  const komi = 7.5; // 数子法黑贴 3¾ 子 ≈ 白 7.5 目
   const black = blackStones + blackTerritory;
-  const white = whiteStones + whiteTerritory + 7.5; // 贴目（数子法黑贴 3¾ 子 ≈ 白 7.5 目）
-  return { black, white, blackWins: black >= 184.5 && black > white, territory };
+  const white = whiteStones + whiteTerritory + komi;
+  // 胜门槛按棋盘尺寸派生：黑 > n²/2 + 贴目/2。
+  // 19 路为 >184.25 ⇔ 整数黑子 ≥184.5（与原行为完全一致）；
+  // 9 路为 >44.25（≥44.5）、13 路为 >88.25（≥88.5），修复 9/13 路黑棋恒判负。
+  const blackWinLine = (n * n) / 2 + komi / 2;
+  return { black, white, blackWins: black > blackWinLine && black > white, territory };
 }
 
 /** 获取该位置星位（按棋盘大小） */

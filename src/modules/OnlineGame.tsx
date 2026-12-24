@@ -114,16 +114,9 @@ export const OnlineGame: React.FC<{ autoJoinRoom?: string | null }> = ({ autoJoi
   // 沉浸模式（移动端隐藏导航，最大化棋盘）
   const [isImmersive, setIsImmersive] = useState(false);
 
+  // B-15：setState updater 保持纯函数，DOM class 副作用交给 useEffect
   const toggleImmersive = useCallback(() => {
-    setIsImmersive((prev) => {
-      const next = !prev;
-      if (next) {
-        document.body.classList.add('app-immersive');
-      } else {
-        document.body.classList.remove('app-immersive');
-      }
-      return next;
-    });
+    setIsImmersive((prev) => !prev);
   }, []);
 
   // 组件卸载时清理沉浸模式
@@ -135,6 +128,11 @@ export const OnlineGame: React.FC<{ autoJoinRoom?: string | null }> = ({ autoJoi
       document.body.classList.remove('app-immersive');
     };
   }, []);
+
+  useEffect(() => {
+    document.body.classList.toggle('app-immersive', isImmersive);
+    return () => document.body.classList.remove('app-immersive');
+  }, [isImmersive]);
 
   // 语音录制状态
   const [isRecording, setIsRecording] = useState(false);
@@ -610,7 +608,19 @@ export const OnlineGame: React.FC<{ autoJoinRoom?: string | null }> = ({ autoJoi
           )}
 
           {notification && (
-            <div className="notification-banner" onClick={clearNotification}>
+            <div
+              className="notification-banner"
+              role="button"
+              tabIndex={0}
+              aria-label="关闭通知"
+              onClick={clearNotification}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  clearNotification();
+                }
+              }}
+            >
               <span>{notification}</span>
               <button className="notification-close" aria-label="关闭通知" title="关闭通知">
                 ✕
@@ -691,7 +701,19 @@ export const OnlineGame: React.FC<{ autoJoinRoom?: string | null }> = ({ autoJoi
 
       {/* 通知提示 */}
       {notification && (
-        <div className="notification-banner" onClick={clearNotification}>
+        <div
+          className="notification-banner"
+          role="button"
+          tabIndex={0}
+          aria-label="关闭通知"
+          onClick={clearNotification}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              clearNotification();
+            }
+          }}
+        >
           <span>{notification}</span>
           <button className="notification-close" aria-label="关闭通知" title="关闭通知">
             ✕
@@ -716,8 +738,14 @@ export const OnlineGame: React.FC<{ autoJoinRoom?: string | null }> = ({ autoJoi
             <span className="player-name">
               {opponent ? `${isHostMessage(opponent.color) ? '房主' : '对手'} · ${opponent.name}` : '等待对手加入...'}
             </span>
-            <button className="immersive-toggle-btn" onClick={toggleImmersive} title={isImmersive ? '退出沉浸模式' : '沉浸模式'}>
-              {isImmersive ? '⛶' : '⛶'}
+            <button
+              className="immersive-toggle-btn"
+              onClick={toggleImmersive}
+              title={isImmersive ? '退出沉浸模式' : '沉浸模式'}
+              aria-label={isImmersive ? '退出沉浸模式' : '进入沉浸模式'}
+              aria-pressed={isImmersive}
+            >
+              {isImmersive ? '🗗' : '⛶'}
             </button>
           </div>
 
@@ -1035,8 +1063,20 @@ export const OnlineGame: React.FC<{ autoJoinRoom?: string | null }> = ({ autoJoi
 
       {/* 离开房间确认弹窗 */}
       {showLeaveConfirm && (
-        <div className="game-result-modal" onClick={() => setShowLeaveConfirm(false)}>
-          <div className="result-content" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="game-result-modal"
+          role="button"
+          tabIndex={0}
+          aria-label="关闭离开确认"
+          onClick={() => setShowLeaveConfirm(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setShowLeaveConfirm(false);
+            }
+          }}
+        >
+          <div className="result-content" role="dialog" aria-modal="true" aria-label="确认离开房间" onClick={(e) => e.stopPropagation()}>
             <button className="result-close-btn" onClick={() => setShowLeaveConfirm(false)}>
               ✕
             </button>

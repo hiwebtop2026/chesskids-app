@@ -19,6 +19,8 @@ let seq = 0;
 type MoveRequest = {
   resolve: (v: XiangqiSquare[] | null) => void;
   reject: (e: Error) => void;
+  /** Worker 崩溃时的主线程同步回退（兑现 :10 注释承诺） */
+  fallback: () => XiangqiSquare[] | null;
 };
 type TrainRequest = {
   resolve: (v: TrainResult) => void;
@@ -76,9 +78,17 @@ function dispatchWorkerMessage(data: unknown) {
   }
 }
 
-function rejectAllPending(error: Error) {
-  for (const [, p] of pendingMoves) p.reject(error);
-  pendingMoves.clear();
+function handleWorkerFailure(error: Error) {
+  // 走子请求：回退主线程同步计算，不让 AI "放弃走子"
+  for (const [id, p] of pendingMoves) {
+    pendingMoves.delete(id);
+    try {
+      p.resolve(p.fallback());
+    } catch (e) {
+      p.reject(e as Error);
+    }
+  }
+  // 训练请求：仍向调用方抛出可捕获错误
   for (const [, p] of pendingTrains) p.reject(error);
   pendingTrains.clear();
 }
@@ -92,7 +102,7 @@ function getWorker(): Worker {
   worker.onerror = (e) => {
     console.error('[AI Worker] 加载或运行失败，回退到主线程计算:', e.message || e);
     terminateWorker();
-    rejectAllPending(new Error('AI worker error'));
+    handleWorkerFailure(new Error('AI worker error'));
   };
   return worker;
 }
@@ -140,7 +150,11 @@ export function xiangqiBestMoveAsync(
         reject(e2 as Error);
       }
     }, 15000);
-    pendingMoves.set(requestId, { resolve: (v) => finish(v), reject: (e) => finish(null, e) });
+    pendingMoves.set(requestId, {
+      resolve: (v) => finish(v),
+      reject: (e) => finish(null, e),
+      fallback: () => xiangqiBestMove(board, color, difficulty, weights, ply, historyHash || undefined),
+    });
     try {
       const w = getWorker();
       w.postMessage({ requestId, board, color, difficulty, weights, ply, historyHash });

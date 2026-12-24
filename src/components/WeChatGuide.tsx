@@ -3,7 +3,7 @@
  * 检测到在微信中打开联机对战链接时，引导用户在系统默认浏览器中打开
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { isIOS, isAndroid, copyLinkForBrowserOpen } from '../utils/wechat';
 
 export interface WeChatGuideProps {
@@ -15,25 +15,57 @@ export interface WeChatGuideProps {
 export const WeChatGuide: React.FC<WeChatGuideProps> = ({ roomCode, gameType, onClose }) => {
   const [copied, setCopied] = useState(false);
   const [copiedRoom, setCopiedRoom] = useState(false);
+  // B-09：统一管理 2s 复位定时器，卸载时清理；fallback 复制期间防重入
+  const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const fallbackBusyRef = useRef(false);
+
+  const scheduleReset = (setter: (v: boolean) => void) => {
+    timersRef.current.push(setTimeout(() => setter(false), 2000));
+  };
+
+  useEffect(() => () => {
+    for (const t of timersRef.current) clearTimeout(t);
+    timersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    if (!onClose) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const displayRoom = roomCode.replace(/^[CXWG]-/, '');
   const gameName = gameType === 'chess' ? '国际象棋' : gameType === 'xiangqi' ? '中国象棋' : gameType === 'go' ? '围棋' : gameType === 'gomoku' ? '五子棋' : '掼蛋';
   const link = copyLinkForBrowserOpen();
 
-  const copyLink = async () => {
+  const copyFallback = (text: string): boolean => {
+    if (fallbackBusyRef.current) return false;
+    fallbackBusyRef.current = true;
     try {
-      await navigator.clipboard.writeText(link);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
       const input = document.createElement('input');
-      input.value = link;
+      input.value = text;
       document.body.appendChild(input);
       input.select();
       document.execCommand('copy');
       document.body.removeChild(input);
+      return true;
+    } finally {
+      fallbackBusyRef.current = false;
+    }
+  };
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(link);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      scheduleReset(setCopied);
+    } catch {
+      if (!copyFallback(link)) return;
+      setCopied(true);
+      scheduleReset(setCopied);
     }
   };
 
@@ -41,21 +73,16 @@ export const WeChatGuide: React.FC<WeChatGuideProps> = ({ roomCode, gameType, on
     try {
       await navigator.clipboard.writeText(displayRoom);
       setCopiedRoom(true);
-      setTimeout(() => setCopiedRoom(false), 2000);
+      scheduleReset(setCopiedRoom);
     } catch {
-      const input = document.createElement('input');
-      input.value = displayRoom;
-      document.body.appendChild(input);
-      input.select();
-      document.execCommand('copy');
-      document.body.removeChild(input);
+      if (!copyFallback(displayRoom)) return;
       setCopiedRoom(true);
-      setTimeout(() => setCopiedRoom(false), 2000);
+      scheduleReset(setCopiedRoom);
     }
   };
 
   return (
-    <div className="wechat-guide-overlay">
+    <div className="wechat-guide-overlay" role="dialog" aria-modal="true" aria-label="请在浏览器中打开房间链接">
       <div className="wechat-guide-card">
         <div className="wechat-guide-icon">
           {isIOS() ? '🍎' : '🤖'}

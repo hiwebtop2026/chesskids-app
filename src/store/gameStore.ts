@@ -24,8 +24,8 @@ interface Selection {
   legalTargets: [number, number][];
 }
 
-/** 对局Store */
-interface GameState {
+/** 对局状态字段（与操作方法分离，便于 AI 调度函数引用） */
+interface GameStateFields {
   // 棋盘状态
   board: Board;
   turn: Turn;
@@ -43,7 +43,80 @@ interface GameState {
   legalMoves: { from: [number, number]; to: [number, number]; piece: string }[];
   hint: { from: [number, number]; to: [number, number] } | null;
   isAIThinking: boolean;
+}
 
+/** AI 定时器与代次：快速重开/悔棋/连续落子时取消旧回调，防止过期 AI 走法写回新局 */
+let aiTimerRef: ReturnType<typeof setTimeout> | null = null;
+let aiGenerationRef = 0;
+
+/** 取消待执行的 AI 定时器并递增代次（旧回调即使已触发也会因代次不符被丢弃） */
+function cancelAiTimer() {
+  if (aiTimerRef !== null) {
+    clearTimeout(aiTimerRef);
+    aiTimerRef = null;
+  }
+  aiGenerationRef++;
+}
+
+/** 统一的 AI 走棋调度：所有 AI 落子只经此入口，返回前记录代次，回调内二次校验 */
+function scheduleAiMove(
+  set: (partial: Partial<GameState>) => void,
+  get: () => GameState,
+  opts: { delay: number; aiIsWhite: boolean; fresh?: boolean },
+) {
+  cancelAiTimer();
+  const gen = aiGenerationRef;
+  set({ isAIThinking: true });
+  aiTimerRef = setTimeout(() => {
+    aiTimerRef = null;
+    if (gen !== aiGenerationRef) return;
+    const state = get();
+    const currentBoard = state.board;
+    const aiResult = aiMove(currentBoard, state.difficulty, opts.aiIsWhite);
+    if (!aiResult) {
+      if (gen === aiGenerationRef) set({ isAIThinking: false });
+      return;
+    }
+
+    const aiIsWhite = opts.aiIsWhite;
+    const playerColor = state.playerColor;
+    const afterTurn: Turn = playerColor;
+    const aiPiece = currentBoard[aiResult.from[0]][aiResult.from[1]];
+    const aiNotation = moveToNotation(currentBoard, aiResult.from, aiResult.to);
+    const aiBoard = applyMove(currentBoard, aiResult.from, aiResult.to);
+    const afterStatus = getGameStatus(aiBoard, afterTurn);
+
+    const aiMoves = [...(opts.fresh ? [] : state.moves), {
+      from: aiResult.from,
+      to: aiResult.to,
+      piece: aiPiece,
+      captured: currentBoard[aiResult.to[0]][aiResult.to[1]] || undefined,
+      notation: aiNotation,
+    }];
+
+    const aiHistory = [...(opts.fresh ? [] : state.history)];
+    const moveNum = Math.ceil(aiMoves.length / 2);
+    if (aiIsWhite) {
+      aiHistory.push({ moveNumber: moveNum, white: aiNotation, black: '' });
+    } else if (aiHistory.length > 0) {
+      aiHistory[aiHistory.length - 1].black = aiNotation;
+    }
+
+    if (gen !== aiGenerationRef) return;
+    set({
+      board: aiBoard,
+      turn: afterTurn,
+      status: afterStatus,
+      moves: aiMoves,
+      history: aiHistory,
+      lastMove: { from: aiResult.from, to: aiResult.to },
+      isAIThinking: false,
+    });
+  }, opts.delay);
+}
+
+/** 对局Store 接口 */
+interface GameState extends GameStateFields {
   // 操作方法
   selectSquare: (row: number, col: number) => void;
   makeMove: (from: [number, number], to: [number, number]) => void;
@@ -115,10 +188,11 @@ export const useGameStore = create<GameState>((set, get) => ({
     const state = get();
     const piece = state.board[from[0]][from[1]];
 
-    // 验证走法合法性
+    // 验证走法合法性（非法点击不取消待执行的 AI 定时器）
     if (!isMoveLegal(state.board, from, to, state.turn === 'w')) {
       return;
     }
+    cancelAiTimer();
 
     // 执行走法
     const notation = moveToNotation(state.board, from, to);
@@ -158,61 +232,10 @@ export const useGameStore = create<GameState>((set, get) => ({
       hint: null,
     });
 
-    // 如果轮到AI且游戏未结束，触发AI走棋
+    // 如果轮到AI且游戏未结束，触发AI走棋（统一代次调度，旧定时器会被取消）
     const aiColor: Turn = get().playerColor === 'w' ? 'b' : 'w';
     if ((newStatus === 'playing' || newStatus === 'check') && newTurn === aiColor) {
-      set({ isAIThinking: true });
-      // 使用setTimeout避免阻塞UI
-      setTimeout(() => {
-        const currentBoard = get().board;
-        const aiIsWhite = aiColor === 'w';
-        const aiResult = aiMove(currentBoard, get().difficulty, aiIsWhite);
-
-        if (aiResult) {
-          const aiPiece = currentBoard[aiResult.from[0]][aiResult.from[1]];
-          const aiNotation = moveToNotation(
-            currentBoard,
-            aiResult.from,
-            aiResult.to
-          );
-          const aiBoard = applyMove(currentBoard, aiResult.from, aiResult.to);
-          const playerColor = get().playerColor;
-          const aiTurn: Turn = playerColor;
-          const aiStatus = getGameStatus(aiBoard, aiTurn);
-
-          const aiMoves = [...get().moves, {
-            from: aiResult.from,
-            to: aiResult.to,
-            piece: aiPiece,
-            captured: currentBoard[aiResult.to[0]][aiResult.to[1]] || undefined,
-            notation: aiNotation,
-          }];
-
-          const aiHistory = [...get().history];
-          const moveNum2 = Math.ceil(aiMoves.length / 2);
-          if (aiColor === 'b') {
-            // AI is Black, update black's move in the last row
-            if (aiHistory.length > 0) {
-              aiHistory[aiHistory.length - 1].black = aiNotation;
-            }
-          } else {
-            // AI is White, push new row
-            aiHistory.push({ moveNumber: moveNum2, white: aiNotation, black: '' });
-          }
-
-          set({
-            board: aiBoard,
-            turn: aiTurn,
-            status: aiStatus,
-            moves: aiMoves,
-            history: aiHistory,
-            lastMove: { from: aiResult.from, to: aiResult.to },
-            isAIThinking: false,
-          });
-        } else {
-          set({ isAIThinking: false });
-        }
-      }, 300);
+      scheduleAiMove(set, get, { delay: 300, aiIsWhite: aiColor === 'w' });
     }
   },
 
@@ -232,6 +255,7 @@ export const useGameStore = create<GameState>((set, get) => ({
     const state = get();
     if (state.moves.length === 0) return;
     if (state.isAIThinking) return;
+    cancelAiTimer();
 
     const playerColor = state.playerColor;
     // 撤销最后两步（AI的一步和玩家的一步），如果只剩AI先手的第一步则撤销一步
@@ -265,141 +289,32 @@ export const useGameStore = create<GameState>((set, get) => ({
     // 撤销后如果轮到AI，重新触发AI走棋
     const aiColor: Turn = playerColor === 'w' ? 'b' : 'w';
     if ((newStatus === 'playing' || newStatus === 'check') && newTurn === aiColor) {
-      set({ isAIThinking: true });
-      setTimeout(() => {
-        const currentBoard = get().board;
-        const aiIsWhite2 = aiColor === 'w';
-        const aiResult = aiMove(currentBoard, get().difficulty, aiIsWhite2);
-
-        if (aiResult) {
-          const aiPiece = currentBoard[aiResult.from[0]][aiResult.from[1]];
-          const aiNotation = moveToNotation(currentBoard, aiResult.from, aiResult.to);
-          const aiBoard = applyMove(currentBoard, aiResult.from, aiResult.to);
-          const afterTurn: Turn = playerColor;
-          const afterStatus = getGameStatus(aiBoard, afterTurn);
-
-          const aiMoves = [...get().moves, {
-            from: aiResult.from,
-            to: aiResult.to,
-            piece: aiPiece,
-            captured: currentBoard[aiResult.to[0]][aiResult.to[1]] || undefined,
-            notation: aiNotation,
-          }];
-
-          const aiHistory = [...get().history];
-          const moveNum3 = Math.ceil(aiMoves.length / 2);
-          if (aiColor === 'b') {
-            if (aiHistory.length > 0) {
-              aiHistory[aiHistory.length - 1].black = aiNotation;
-            }
-          } else {
-            aiHistory.push({ moveNumber: moveNum3, white: aiNotation, black: '' });
-          }
-
-          set({
-            board: aiBoard,
-            turn: afterTurn,
-            status: afterStatus,
-            moves: aiMoves,
-            history: aiHistory,
-            lastMove: { from: aiResult.from, to: aiResult.to },
-            isAIThinking: false,
-          });
-        } else {
-          set({ isAIThinking: false });
-        }
-      }, 300);
+      scheduleAiMove(set, get, { delay: 300, aiIsWhite: aiColor === 'w' });
     }
   },
 
   /** 开始新游戏（指定玩家颜色） */
   startGame: (color) => {
+    cancelAiTimer();
     const currentDifficulty = get().difficulty;
     set({ ...getInitialState(), difficulty: currentDifficulty, playerColor: color });
 
     // 如果玩家选黑方，AI（白方）先走
     if (color === 'b') {
-      set({ isAIThinking: true });
-      setTimeout(() => {
-        const currentBoard = get().board;
-        const aiResult = aiMove(currentBoard, get().difficulty, true);
-
-        if (aiResult) {
-          const aiPiece = currentBoard[aiResult.from[0]][aiResult.from[1]];
-          const aiNotation = moveToNotation(currentBoard, aiResult.from, aiResult.to);
-          const aiBoard = applyMove(currentBoard, aiResult.from, aiResult.to);
-          const afterTurn: Turn = 'b';
-          const afterStatus = getGameStatus(aiBoard, afterTurn);
-
-          const aiMoves = [{
-            from: aiResult.from,
-            to: aiResult.to,
-            piece: aiPiece,
-            captured: currentBoard[aiResult.to[0]][aiResult.to[1]] || undefined,
-            notation: aiNotation,
-          }];
-
-          const aiHistory = [{ moveNumber: 1, white: aiNotation, black: '' }];
-
-          set({
-            board: aiBoard,
-            turn: afterTurn,
-            status: afterStatus,
-            moves: aiMoves,
-            history: aiHistory,
-            lastMove: { from: aiResult.from, to: aiResult.to },
-            isAIThinking: false,
-          });
-        } else {
-          set({ isAIThinking: false });
-        }
-      }, 500);
+      scheduleAiMove(set, get, { delay: 500, aiIsWhite: true, fresh: true });
     }
   },
 
   /** 重置游戏（保留当前难度和颜色设置） */
   resetGame: () => {
+    cancelAiTimer();
     const currentDifficulty = get().difficulty;
     const currentColor = get().playerColor;
     set({ ...getInitialState(), difficulty: currentDifficulty, playerColor: currentColor });
 
     // 如果玩家是黑方，AI先走
     if (currentColor === 'b') {
-      set({ isAIThinking: true });
-      setTimeout(() => {
-        const currentBoard = get().board;
-        const aiResult = aiMove(currentBoard, get().difficulty, true);
-
-        if (aiResult) {
-          const aiPiece = currentBoard[aiResult.from[0]][aiResult.from[1]];
-          const aiNotation = moveToNotation(currentBoard, aiResult.from, aiResult.to);
-          const aiBoard = applyMove(currentBoard, aiResult.from, aiResult.to);
-          const afterTurn: Turn = 'b';
-          const afterStatus = getGameStatus(aiBoard, afterTurn);
-
-          const aiMoves = [{
-            from: aiResult.from,
-            to: aiResult.to,
-            piece: aiPiece,
-            captured: currentBoard[aiResult.to[0]][aiResult.to[1]] || undefined,
-            notation: aiNotation,
-          }];
-
-          const aiHistory = [{ moveNumber: 1, white: aiNotation, black: '' }];
-
-          set({
-            board: aiBoard,
-            turn: afterTurn,
-            status: afterStatus,
-            moves: aiMoves,
-            history: aiHistory,
-            lastMove: { from: aiResult.from, to: aiResult.to },
-            isAIThinking: false,
-          });
-        } else {
-          set({ isAIThinking: false });
-        }
-      }, 500);
+      scheduleAiMove(set, get, { delay: 500, aiIsWhite: true, fresh: true });
     }
   },
 

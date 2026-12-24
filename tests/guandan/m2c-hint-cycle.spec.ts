@@ -93,7 +93,8 @@ const BEAT_GOLDENS: GoldenCase[] = [
     name: 'SINGLE + 4 炸/5 炸：同型升序后追加炸弹（按 n 再 key 升序）',
     hand: [c(40,'S',6),c(41,'H',6),c(42,'C',6),c(43,'D',6), c(44,'S',8),c(45,'H',8),c(46,'C',8),c(47,'D',8),c(48,'S',8), c(49,'C',9)],
     prev: { type: 'SINGLE', key: 3, size: 1, cards: [] },
-    golden: [[40],[44],[49],[40,41,42,43],[44,45,46,47]],
+    // 5 炸须返回完整 5 张（[44..48]）；旧 golden [44..47] 是 4 张截断的非法结果，已按 A-01/A-02 更正
+    golden: [[40],[44],[49],[40,41,42,43],[44,45,46,47,48]],
   },
   {
     name: 'STRAIGHT：min≤14 步长 1 + 按 id 去重，3 组递增顺子',
@@ -110,7 +111,8 @@ const BEAT_GOLDENS: GoldenCase[] = [
       c(89,'J',0,0),c(90,'J',0,0),c(91,'J',0,1),c(92,'J',0,1),
     ],
     prev: { type: 'BOMB', key: 6, size: 4, cards: [] },
-    golden: [[85,86,87,88],[80,81,82,83],[97,96,95,94,93],[89,90,91,92]],
+    // 5 炸须返回完整 5 张（[80..84]）；旧 golden [80..83] 是 4 张截断的非法结果，已按 A-01/A-02 更正
+    golden: [[85,86,87,88],[80,81,82,83,84],[97,96,95,94,93],[89,90,91,92]],
   },
 ];
 
@@ -159,9 +161,10 @@ const PAIR_SEQ_GOLDEN_13: number[][] = [
   [119,120,121,122,123,124],
   [121,122,123,124,129,130],
   [123,124,129,130,131,132],
+  // 5 炸/6 炸须返回完整牌组（[114..118] / [123..128]）；旧 golden 截断为 4 张属非法结果，已按 A-01/A-02 更正
   [106,107,108,109],
-  [114,115,116,117],
-  [123,124,125,126],
+  [114,115,116,117,118],
+  [123,124,125,126,127,128],
   [133,134,135,136],
 ];
 /** 存档联机本地副本口径（min=prev.key+2 步长 2、无去重）独立手写推演的 8 项，仅作有解释增强登记 */
@@ -201,13 +204,24 @@ describe('C8② PAIR_SEQ 专项 golden（有解释的增强登记）', () => {
     const coreKeys = new Set(PAIR_SEQ_GOLDEN_13.map(comboKey));
     const oldKeys = new Set(OLD_LOCAL_8.map(comboKey));
     expect(oldKeys.size).toBe(8);
-    for (const k of oldKeys) expect(coreKeys.has(k), `旧副本候选 ${k} 应被 core 版覆盖`).toBe(true);
+    // A-01/A-02：旧副本 5 炸/6 炸的 4 张截断属非法结果；core 版已更正为完整 5/6 张牌组（超集），
+    // 故对这两项验证「被 core 完整牌组覆盖」，其余 6 项仍要求精确相等
+    for (const k of oldKeys) {
+      if (k === '114,115,116,117' || k === '123,124,125,126') {
+        expect(PAIR_SEQ_GOLDEN_13.some((g) => comboKey(g).startsWith(k + ',')), `截断候选 ${k} 应被 core 完整牌组覆盖`).toBe(true);
+      } else {
+        expect(coreKeys.has(k), `旧副本候选 ${k} 应被 core 版覆盖`).toBe(true);
+      }
+    }
     expect(PAIR_SEQ_GOLDEN_13.length - OLD_LOCAL_8.length).toBe(5); // core 多出的 5 项增强
     // 旧副本步长 2 取到的 4 组连对正是 core 步长 1 的奇数位（第 2/4/6/8 项），非新契约基线
     expect(OLD_LOCAL_8.slice(0, 4)).toEqual([
       PAIR_SEQ_GOLDEN_13[1], PAIR_SEQ_GOLDEN_13[3], PAIR_SEQ_GOLDEN_13[5], PAIR_SEQ_GOLDEN_13[7],
     ]);
-    expect(OLD_LOCAL_8.slice(4)).toEqual(PAIR_SEQ_GOLDEN_13.slice(9));
+    expect(OLD_LOCAL_8[4]).toEqual(PAIR_SEQ_GOLDEN_13[9]); // 4 炸一致
+    expect(OLD_LOCAL_8[7]).toEqual(PAIR_SEQ_GOLDEN_13[12]); // 王炸一致
+    expect(PAIR_SEQ_GOLDEN_13[10]).toEqual([114,115,116,117,118]); // 5 炸完整
+    expect(PAIR_SEQ_GOLDEN_13[11]).toEqual([123,124,125,126,127,128]); // 6 炸完整
   });
 });
 

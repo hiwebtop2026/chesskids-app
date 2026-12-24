@@ -17,26 +17,34 @@ import { analyzePlay, canBeat, cardVal } from '../src/engine/guandan/core.ts';
 import { aiDecide, generateAINames } from '../src/engine/guandanAI.ts';
 
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const ROOM_IDLE_MS = 30 * 60 * 1000;      // 等待中房间 30 分钟回收
-const ROOM_PLAYING_MS = 3 * 60 * 60 * 1000; // 对局中房间 3 小时回收
+const ROOM_IDLE_MS = 30 * 60 * 1000;      // 等待中房间无活动 30 分钟回收
+const ROOM_PLAYING_MS = 3 * 60 * 60 * 1000; // 对局中房间无活动 3 小时回收（兜底）
+const ROOM_SWEEP_INTERVAL = 60 * 1000;    // 僵尸房间扫描间隔
 const DISCONNECT_GRACE_MS = 90 * 1000;     // 对局中掉线保留座位 90 秒
 const HUMAN_TURN_MS = 25 * 1000;           // 真人回合超时
 const OFFLINE_TURN_MS = 2500;              // 掉线玩家由 AI 快速接管
 const AI_THINK_MS = 700;
+const MAX_ROOMS = 200;                    // 全局房间硬上限
+const MAX_ROOMS_PER_IP = 5;               // 单 IP 同时持有房间上限
+const DIFFICULTIES = new Set(['easy', 'medium', 'hard', 'master']);
 
-// ===== 测试专用确定性注入（仅 GD_TEST_SEED 显式开启时生效） =====
+// ===== 测试专用确定性注入（仅显式开启且非 production 时生效） =====
 // 默认行为保持 crypto.randomInt + Math.random 不变；测试实例由 harness 单独拉起，
 // 使用与客户端 ?test=1 完全相同的 LCG，保证双端牌堆/首手一致。
-const TEST_SEED = typeof process.env.GD_TEST_SEED === 'string' && process.env.GD_TEST_SEED.trim() !== ''
+// 兼容既有 harness 仅设置 GD_TEST_SEED 的启动方式；亦支持 GD_TEST_MODE=1/0 显式开关。
+const TEST_MODE_ALLOWED = process.env.NODE_ENV !== 'production'
+  && process.env.GD_TEST_MODE !== '0'
+  && process.env.GD_TEST_MODE !== 'false';
+const TEST_SEED = TEST_MODE_ALLOWED && typeof process.env.GD_TEST_SEED === 'string' && process.env.GD_TEST_SEED.trim() !== ''
   ? Number(process.env.GD_TEST_SEED)
   : null;
-const TEST_FIRST_SEAT = Number.isInteger(Number(process.env.GD_TEST_FIRST_SEAT))
+const TEST_FIRST_SEAT = TEST_MODE_ALLOWED && Number.isInteger(Number(process.env.GD_TEST_FIRST_SEAT))
   ? Number(process.env.GD_TEST_FIRST_SEAT)
   : 0;
 const TEST_NAMES = ['你', '对手A', '队友', '对手B'];
 
 function isTestMode() {
-  return TEST_SEED !== null && Number.isFinite(TEST_SEED);
+  return TEST_MODE_ALLOWED && TEST_SEED !== null && Number.isFinite(TEST_SEED);
 }
 
 function makeTestRng() {
@@ -50,6 +58,10 @@ function defaultRng() {
 
 /** roomCode -> room */
 const rooms = new Map();
+/** 所有活动 WS 连接（含尚未入房的连接），用于优雅关闭通知 */
+const sockets = new Set();
+/** clientIp -> 该 IP 持有的房间数 */
+const roomsByIp = new Map();
 
 function send(ws, msg) {
   if (!ws || ws.readyState !== 1) return;
@@ -65,10 +77,12 @@ function generateRoomCode() {
   return code;
 }
 
-function createRoom(hostSeat, hostName, hostToken) {
+function createRoom(hostSeat, hostName, hostToken, clientIp = 'unknown') {
+  const now = Date.now();
   const room = {
     code: generateRoomCode(),
     hostSeat,
+    clientIp,
     seats: [null, null, null, null],
     state: null,
     status: 'waiting', // waiting | playing | over
@@ -76,13 +90,16 @@ function createRoom(hostSeat, hostName, hostToken) {
     aiTimer: null,
     turnTimer: null,
     disconnectTimers: [null, null, null, null],
-    createdAt: Date.now(),
+    createdAt: now,
+    lastActivityAt: now,
+    lastHumanOnlineAt: now,
   };
   room.seats[hostSeat] = {
     seat: hostSeat, name: isTestMode() ? TEST_NAMES[hostSeat] : hostName, token: hostToken, ws: null,
     isAI: false, online: false, difficulty: 'medium',
   };
   rooms.set(room.code, room);
+  roomsByIp.set(clientIp, (roomsByIp.get(clientIp) || 0) + 1);
   return room;
 }
 
@@ -130,12 +147,29 @@ function roomAlive(room) {
   return humans.length > 0;
 }
 
+/** 对局中/结算态房间是否仍有真人在线（用于僵尸房回收） */
+function hasOnlineHuman(room) {
+  return room.seats.some((p) => p && !p.isAI && p.online && p.ws);
+}
+
 function destroyRoom(room) {
   clearTimers(room);
   rooms.delete(room.code);
+  const left = (roomsByIp.get(room.clientIp) || 1) - 1;
+  if (left > 0) roomsByIp.set(room.clientIp, left);
+  else roomsByIp.delete(room.clientIp);
 }
 
-/** 校验一手牌是否合法（属于手牌 / 牌型合法 / 能压上一手） */
+/** 房主掉线/托管后迁移到下一个未托管真人座位；无真人则销毁房间 */
+function migrateHostIfNeeded(room, departedSeat) {
+  if (room.hostSeat !== departedSeat) return false;
+  const next = room.seats.findIndex((p) => p && !p.isAI && p.online && p.ws);
+  if (next < 0) return false;
+  room.hostSeat = next;
+  return true;
+}
+
+/** 校验一手牌是否合法，并把客户端牌对象归一为服务端权威手牌对象 */
 function validatePlay(st, seat, cards) {
   if (!st || st.phase !== 'playing') return { ok: false, reason: '对局未进行' };
   if (st.current !== seat) return { ok: false, reason: '还没轮到你' };
@@ -151,19 +185,35 @@ function validatePlay(st, seat, cards) {
   }
   const handIds = new Set(hand.map((c) => c.id));
   const seen = new Set();
+  const canonical = [];
   for (const c of cards) {
-    if (!c || typeof c.id !== 'number' || !handIds.has(c.id) || seen.has(c.id)) {
+    if (!c || typeof c !== 'object' || Array.isArray(c)
+      || typeof c.id !== 'number' || !Number.isInteger(c.id)
+      || !handIds.has(c.id) || seen.has(c.id)) {
       return { ok: false, reason: '牌不属于你的手牌' };
     }
+    // 拒绝额外字段，并校验若客户端随带牌面必须与权威手牌一致
+    for (const key of Object.keys(c)) {
+      if (key !== 'id' && key !== 's' && key !== 'r' && key !== 'k') {
+        return { ok: false, reason: '牌数据不合法' };
+      }
+    }
+    const authoritative = hand.find((h) => h.id === c.id);
+    if ((c.s !== undefined && c.s !== authoritative.s)
+      || (c.r !== undefined && c.r !== authoritative.r)
+      || (c.k !== undefined && c.k !== authoritative.k)) {
+      return { ok: false, reason: '牌面与手牌不一致' };
+    }
     seen.add(c.id);
+    canonical.push(authoritative);
   }
-  const info = analyzePlay(cards, st.level);
+  const info = analyzePlay(canonical, st.level);
   if (!info) return { ok: false, reason: '牌型不合法' };
   if (st.lastPlay) {
     const prevInfo = analyzePlay(st.lastPlay.cards, st.level);
     if (!prevInfo || !canBeat(prevInfo, info)) return { ok: false, reason: '压不过上一手' };
   }
-  return { ok: true };
+  return { ok: true, cards: canonical };
 }
 
 /** 兜底出牌：最小能压 / 最小单张 / 过 */
@@ -189,7 +239,8 @@ function applyAndAdvance(room, seat, cards) {
   const st = room.state;
   const check = validatePlay(st, seat, cards);
   if (!check.ok) return check.reason || '非法出牌';
-  room.state = gdApplyTurn(st, seat, cards);
+  room.lastActivityAt = Date.now();
+  room.state = gdApplyTurn(st, seat, check.ok && check.cards ? check.cards : cards);
   if (room.state.phase === 'over') {
     room.status = 'over';
     clearTimers(room);
@@ -277,7 +328,8 @@ function fillAI(room, aiCount, difficulty) {
 function startGame(room, aiCount, difficulty) {
   if (room.status !== 'waiting') return '对局已开始';
   room.difficulty = difficulty || room.difficulty;
-  fillAI(room, Math.max(0, Math.min(3, aiCount || 0)), room.difficulty);
+  room.lastActivityAt = Date.now();
+  fillAI(room, Math.max(0, Math.min(3, Math.floor(Number(aiCount) || 0))), room.difficulty);
   const filled = room.seats.filter(Boolean).length;
   if (filled < 4) return `还差 ${4 - filled} 人（或增加 AI 数量）`;
   const names = room.seats.map((p, i) => p?.name || `玩家${i + 1}`);
@@ -293,6 +345,7 @@ function startGame(room, aiCount, difficulty) {
 
 function nextRound(room) {
   if (!room.state || room.state.phase !== 'over') return '当前不能开下一局';
+  room.lastActivityAt = Date.now();
   const names = room.seats.map((p, i) => p?.name || `玩家${i + 1}`);
   const st = room.state;
   room.state = gdNewGame(
@@ -315,26 +368,53 @@ function seatOf(room, token) {
  * 为每个 WebSocket 连接创建掼蛋会话。
  * 返回的 handleMessage 返回 true 表示该消息已被掼蛋协议消费。
  */
-export function attachGuandan(ws) {
-  const ctx = { roomCode: null, seat: -1, token: crypto.randomUUID() };
+export function attachGuandan(ws, clientIp = 'unknown') {
+  // token 懒初始化：仅真正建房时才生成 UUID
+  const ctx = { roomCode: null, seat: -1, token: '' };
+  ws.__gdCtx = ctx;
+  sockets.add(ws);
 
   function currentRoom() {
     return ctx.roomCode ? rooms.get(ctx.roomCode) : null;
   }
 
+  /** 动作入口必须确认当前 ws 是该座位唯一在线绑定 */
+  function isActiveSeat(room) {
+    const p = room ? room.seats[ctx.seat] : null;
+    return !!(p && p.ws === ws && p.online && !p.isAI);
+  }
+
   function bind(room, seat, token) {
+    const now = Date.now();
+    const p = room.seats[seat];
+    if (!p) return;
+    // 令牌重连抢占同座位时，注销并关闭旧 ws，杜绝同座位双连接并发动作
+    const previous = p.ws;
+    if (previous && previous !== ws) {
+      const oldCtx = previous.__gdCtx;
+      if (oldCtx) { oldCtx.roomCode = null; oldCtx.seat = -1; }
+      try { previous.close(4001, 'seat taken over'); } catch { /* 忽略 */ }
+    }
     ctx.roomCode = room.code;
     ctx.seat = seat;
     ctx.token = token;
-    const p = room.seats[seat];
-    if (p) { p.ws = ws; p.online = true; }
+    p.ws = ws;
+    p.online = true;
+    // 重连恢复真人身份：清除托管标记与托管后缀
+    if (p.isAI) p.isAI = false;
+    if (p.name && p.name.endsWith('(托管)')) p.name = p.name.slice(0, -4);
+    room.lastActivityAt = now;
+    room.lastHumanOnlineAt = now;
     if (room.disconnectTimers[seat]) {
       clearTimeout(room.disconnectTimers[seat]);
       room.disconnectTimers[seat] = null;
     }
+    // 若该座位原本由 AI 定时器托管，重连后立即重排为真人超时节律
+    if (room.state && room.state.phase === 'playing' && room.state.current === seat) scheduleTurn(room);
   }
 
   function welcome(room) {
+    room.lastActivityAt = Date.now();
     send(ws, {
       type: 'GD_WELCOME',
       roomCode: room.code,
@@ -358,10 +438,13 @@ export function attachGuandan(ws) {
     ctx.roomCode = null;
     ctx.seat = -1;
     if (!p) return;
+    room.lastActivityAt = Date.now();
 
     if (room.status === 'waiting') {
       room.seats[seat] = null;
-      if (room.hostSeat === seat) {
+      if (migrateHostIfNeeded(room, seat)) {
+        // waiting 房内可能尚未 online（创建后未 bind 场景），用通用迁移兜底
+      } else if (room.hostSeat === seat) {
         const nextHost = room.seats.findIndex((x) => x && !x.isAI);
         if (nextHost >= 0) room.hostSeat = nextHost;
       }
@@ -378,6 +461,8 @@ export function attachGuandan(ws) {
       p.isAI = true;
       p.name = `${p.name}(托管)`;
       p.difficulty = p.difficulty || room.difficulty;
+      if (migrateHostIfNeeded(room, seat)) room.lastActivityAt = Date.now();
+      if (!roomAlive(room)) { destroyRoom(room); return; }
       broadcastRoom(room);
       if (room.state && room.state.current === seat) scheduleTurn(room);
       return;
@@ -388,6 +473,8 @@ export function attachGuandan(ws) {
         p.isAI = true;
         p.name = `${p.name}(托管)`;
         p.difficulty = p.difficulty || room.difficulty;
+        if (migrateHostIfNeeded(room, seat)) room.lastActivityAt = Date.now();
+        if (!roomAlive(room)) { destroyRoom(room); return; }
         broadcastRoom(room);
         if (room.state && room.state.current === seat) scheduleTurn(room);
       }
@@ -397,11 +484,12 @@ export function attachGuandan(ws) {
 
   function handleMessage(msg) {
     if (!msg || typeof msg.type !== 'string' || !msg.type.startsWith('GD_')) return false;
+    const room = currentRoom();
+    if (room) room.lastActivityAt = Date.now();
 
     switch (msg.type) {
       case 'GD_CREATE': {
         const name = String(msg.name || '房主').slice(0, 12);
-        let room = currentRoom();
         if (room) return true;
         // 若客户端携带旧 token，尝试恢复原房间
         const oldCode = String(msg.roomCode || '').toUpperCase();
@@ -414,50 +502,55 @@ export function attachGuandan(ws) {
             return true;
           }
         }
-        room = createRoom(0, name, ctx.token);
-        bind(room, 0, ctx.token);
-        welcome(room);
+        const ipCount = roomsByIp.get(clientIp) || 0;
+        if (rooms.size >= MAX_ROOMS || ipCount >= MAX_ROOMS_PER_IP) {
+          send(ws, { type: 'GD_ERROR', code: 'ROOM_LIMIT', message: '服务器房间已满，请稍后重试' });
+          return true;
+        }
+        if (!ctx.token) ctx.token = crypto.randomUUID();
+        const created = createRoom(0, name, ctx.token, clientIp);
+        bind(created, 0, ctx.token);
+        welcome(created);
         return true;
       }
 
       case 'GD_JOIN': {
         const code = String(msg.roomCode || '').trim().toUpperCase();
-        const room = rooms.get(code);
-        if (!room) {
+        const target = rooms.get(code);
+        if (!target) {
           send(ws, { type: 'GD_ERROR', code: 'ROOM_NOT_FOUND', message: '房间不存在或已解散' });
           return true;
         }
-        // 令牌重连：恢复原座位
+        // 令牌重连：恢复原座位（含托管后重连恢复真人身份）
         const token = String(msg.token || '');
-        const oldSeat = seatOf(room, token);
+        const oldSeat = seatOf(target, token);
         if (oldSeat >= 0) {
-          bind(room, oldSeat, token);
-          welcome(room);
+          bind(target, oldSeat, token);
+          welcome(target);
           return true;
         }
-        if (room.status !== 'waiting') {
+        if (target.status !== 'waiting') {
           send(ws, { type: 'GD_ERROR', code: 'ROOM_PLAYING', message: '对局已开始，无法加入' });
           return true;
         }
-        const seat = [1, 2, 3].find((s) => !room.seats[s]);
+        const seat = [1, 2, 3].find((s) => !target.seats[s]);
         if (seat === undefined) {
           send(ws, { type: 'GD_ERROR', code: 'ROOM_FULL', message: '房间已满' });
           return true;
         }
         const name = String(msg.name || '玩家').slice(0, 12);
         const newToken = crypto.randomUUID();
-        room.seats[seat] = {
+        target.seats[seat] = {
           seat, name, token: newToken, ws, isAI: false, online: true, difficulty: 'medium',
         };
-        bind(room, seat, newToken);
-        welcome(room);
-        broadcastRoom(room);
+        bind(target, seat, newToken);
+        welcome(target);
+        broadcastRoom(target);
         return true;
       }
 
       case 'GD_SEAT': {
-        const room = currentRoom();
-        if (!room || room.status !== 'waiting') return true;
+        if (!room || room.status !== 'waiting' || !isActiveSeat(room)) return true;
         const want = Number(msg.seat);
         if (!Number.isInteger(want) || want < 0 || want > 3 || want === ctx.seat) return true;
         if (room.seats[want]) {
@@ -477,36 +570,33 @@ export function attachGuandan(ws) {
       }
 
       case 'GD_START': {
-        const room = currentRoom();
-        if (!room) return true;
+        if (!room || !isActiveSeat(room)) return true;
         if (ctx.seat !== room.hostSeat) {
           send(ws, { type: 'GD_ERROR', code: 'NOT_HOST', message: '只有房主可以开始对局' });
           return true;
         }
-        const err = startGame(room, Number(msg.aiCount) || 0, String(msg.difficulty || 'medium'));
+        const difficulty = DIFFICULTIES.has(String(msg.difficulty)) ? String(msg.difficulty) : 'medium';
+        const err = startGame(room, Number(msg.aiCount) || 0, difficulty);
         if (err) send(ws, { type: 'GD_ERROR', code: 'START_FAILED', message: err });
         return true;
       }
 
       case 'GD_PLAY': {
-        const room = currentRoom();
-        if (!room) return true;
+        if (!room || !isActiveSeat(room)) return true;
         const err = applyAndAdvance(room, ctx.seat, msg.cards);
         if (err) send(ws, { type: 'GD_ERROR', code: 'PLAY_REJECTED', message: err });
         return true;
       }
 
       case 'GD_PASS': {
-        const room = currentRoom();
-        if (!room) return true;
+        if (!room || !isActiveSeat(room)) return true;
         const err = applyAndAdvance(room, ctx.seat, null);
         if (err) send(ws, { type: 'GD_ERROR', code: 'PASS_REJECTED', message: err });
         return true;
       }
 
       case 'GD_NEXT': {
-        const room = currentRoom();
-        if (!room) return true;
+        if (!room || !isActiveSeat(room)) return true;
         if (ctx.seat !== room.hostSeat) {
           send(ws, { type: 'GD_ERROR', code: 'NOT_HOST', message: '只有房主可以开下一局' });
           return true;
@@ -517,6 +607,9 @@ export function attachGuandan(ws) {
       }
 
       case 'GD_LEAVE': {
+        // 主动离开弃座：清空令牌，防止后续凭旧令牌重连已被托管的座位
+        const p = room ? room.seats[ctx.seat] : null;
+        if (p) p.token = null;
         detach({ graceful: true });
         send(ws, { type: 'GD_LEFT' });
         return true;
@@ -528,24 +621,39 @@ export function attachGuandan(ws) {
       }
 
       default:
+        send(ws, { type: 'GD_ERROR', code: 'UNKNOWN_GD_MESSAGE', message: `未知消息类型: ${msg.type}` });
         return true;
     }
   }
 
   function handleClose() {
+    sockets.delete(ws);
+    try { delete ws.__gdCtx; } catch { /* 忽略 */ }
     detach({ graceful: false });
   }
 
   return { handleMessage, handleClose };
 }
 
-// 定期回收僵尸房间
+/** 定期回收僵尸房间：waiting 按空闲 TTL，playing/over 按全员离线宽限期 */
 setInterval(() => {
   const now = Date.now();
   for (const room of rooms.values()) {
-    const ttl = room.status === 'waiting' ? ROOM_IDLE_MS : ROOM_PLAYING_MS;
-    if (now - room.createdAt > ttl && !roomAlive(room)) destroyRoom(room);
+    const idle = now - room.lastActivityAt;
+    if (hasOnlineHuman(room)) room.lastHumanOnlineAt = now;
+    const offlineAll = now - room.lastHumanOnlineAt > DISCONNECT_GRACE_MS + ROOM_SWEEP_INTERVAL;
+    if (room.status === 'waiting' && (idle > ROOM_IDLE_MS || !roomAlive(room))) {
+      destroyRoom(room);
+    } else if (room.status !== 'waiting' && (offlineAll || idle > ROOM_PLAYING_MS || !roomAlive(room))) {
+      destroyRoom(room);
+    }
   }
-}, 60 * 1000).unref?.();
+}, ROOM_SWEEP_INTERVAL).unref?.();
+
+/** 优雅关闭时通知所有活动掼蛋连接（复用既有 GD_ERROR 消息结构） */
+export function broadcastServerClosing() {
+  const msg = { type: 'GD_ERROR', code: 'SERVER_CLOSING', message: '服务器已关闭' };
+  for (const ws of sockets) send(ws, msg);
+}
 
 export { rooms };

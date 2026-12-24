@@ -22,8 +22,8 @@ let lastSuccessfulCdn: string | null = null;
 
 const CDN_KEY = 'peerjs_last_cdn';
 
-// ESM CDN 源列表（国内优先）
-const ESM_SOURCES = [
+// PeerJS CDN 源列表（国内优先，含 UMD 与 ESM）
+const PEER_CDN_SOURCES = [
   { name: 'jsdelivr-esm', url: 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js', type: 'umd' as const },
   { name: 'unpkg-esm', url: 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js', type: 'umd' as const },
   { name: 'cdnjs', url: 'https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js', type: 'umd' as const },
@@ -45,7 +45,7 @@ function loadScript(url: string, timeoutMs = 8000): Promise<any> {
     }
 
     const timer = setTimeout(() => {
-      cleanup();
+      cleanup(true);
       reject(new Error(`加载超时 (${timeoutMs}ms)`));
     }, timeoutMs);
 
@@ -53,10 +53,12 @@ function loadScript(url: string, timeoutMs = 8000): Promise<any> {
     script.src = url;
     script.async = true;
 
-    function cleanup() {
+    function cleanup(removeScript = false) {
       clearTimeout(timer);
       script.onload = null;
       script.onerror = null;
+      // 仅失败/超时移除节点；成功加载的 UMD 脚本需保留以支持 window.Peer
+      if (removeScript) script.remove();
     }
 
     script.onload = () => {
@@ -65,12 +67,13 @@ function loadScript(url: string, timeoutMs = 8000): Promise<any> {
       if (Peer) {
         resolve(Peer);
       } else {
+        cleanup(true);
         reject(new Error('脚本加载成功但未找到 Peer 全局变量'));
       }
     };
 
     script.onerror = () => {
-      cleanup();
+      cleanup(true);
       reject(new Error('脚本加载失败'));
     };
 
@@ -82,21 +85,26 @@ function loadScript(url: string, timeoutMs = 8000): Promise<any> {
  * 通过动态 import 加载 ESM 版本的 PeerJS
  */
 async function loadEsm(url: string, timeoutMs = 8000): Promise<any> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
   const timeout = new Promise((_, reject) => {
-    setTimeout(() => reject(new Error(`加载超时 (${timeoutMs}ms)`)), timeoutMs);
+    timer = setTimeout(() => reject(new Error(`加载超时 (${timeoutMs}ms)`)), timeoutMs);
   });
 
-  const mod = await Promise.race([
-    import(/* @vite-ignore */ url),
-    timeout,
-  ]) as any;
+  try {
+    const mod = await Promise.race([
+      import(/* @vite-ignore */ url),
+      timeout,
+    ]) as any;
 
-  // 兼容不同导出格式
-  const Peer = mod.default || mod.Peer || mod;
-  if (!Peer || typeof Peer !== 'function') {
-    throw new Error('模块导出格式不正确');
+    // 兼容不同导出格式
+    const Peer = mod.default || mod.Peer || mod;
+    if (!Peer || typeof Peer !== 'function') {
+      throw new Error('模块导出格式不正确');
+    }
+    return Peer;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  return Peer;
 }
 
 /**
@@ -111,7 +119,7 @@ async function loadFromCdns(): Promise<PeerClass> {
   } catch { /* 忽略存储错误 */ }
 
   // 重排 CDN 列表：上次成功的排最前
-  let sources = [...ESM_SOURCES];
+  let sources = [...PEER_CDN_SOURCES];
   if (savedCdn) {
     const idx = sources.findIndex((s) => s.name === savedCdn);
     if (idx > 0) {
