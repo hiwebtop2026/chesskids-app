@@ -255,6 +255,18 @@ describe('非双下结算 → 单贡（末游→头游）与下一局进贡/还�
     expect(end.tributePlan).toEqual([{ from: 3, to: 0 }]);
   });
 
+  it('名次 你头游/对手A二游/对手B三游/队友末游（打3升1级）：末游队友向头游你进贡，结算预告同步', () => {
+    // 复现线上截图名次：finished/order = [0,1,3,2]（座位 2 队友为末游）
+    const end = playInOrder(oneCardState(3, 0, [0, 1, 3, 2]), [0, 1, 3, 2]);
+    expect(end.phase).toBe('over');
+    expect(end.level).toBe(4);
+    expect(end.resultText).toBe('升 1 级');
+    expect(end.tributePlan).toEqual([{ from: 2, to: 0 }]);
+    const preview = gdTributePreview(end.tributePlan, NAMES);
+    expect(preview).toContain('队友 向 你 进贡一张最大牌（红桃级牌除外）');
+    expect(preview).toContain('你 还贡一张 ≤10 的牌');
+  });
+
   it('单贡正常进贡+还贡：红桃级牌持有者进贡最大非变牌（A♥），末游（进贡者）先出', () => {
     const plan = [{ from: 3, to: 0 }];
     const g = gdNewGame(8, NAMES, 0, 1, plan, lcg(56));
