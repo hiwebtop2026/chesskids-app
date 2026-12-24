@@ -409,21 +409,32 @@ export function analyzePlay(cards: GCard[], level: number): PlayInfo | null {
     return rs.every((r) => r >= 3 && r <= 14); // 2 不能进顺
   };
 
-  // 三带二：三张 + 对（变牌可补三张或补对）
+  // 三带二：三张 + 对（变牌可补三张、补对，或各补 1 张；纯牌路径保持原顺序）
   if (n === 5) {
     const ng = groupByR(normal);
-    const nArr = [...ng.values()].filter((g) => g.every((c) => c.k === undefined));
-    const g3 = nArr.find((g) => g.length >= 3);
-    if (g3) {
-      const pair = nArr.find((g) => g !== g3 && g.length >= 2);
-      if (pair && pair.length + g3.length + w === 5) {
-        return { type: 'TRIPLE_PAIR', key: cardVal(g3[0], level), size: 5, cards };
-      }
-      if (!pair && g3.length === 3 && w === 2) {
-        return { type: 'TRIPLE_PAIR', key: cardVal(g3[0], level), size: 5, cards };
-      }
-      if (pair && pair.length === 1 && g3.length + 1 + w === 5) {
-        return { type: 'TRIPLE_PAIR', key: cardVal(g3[0], level), size: 5, cards };
+    const normalRanks = [...ng.entries()].filter(([k, g]) => k < 19 && g.every((c) => c.k === undefined));
+    const tripleKeys: Array<{ k: number; cards: GCard[]; pureWild: boolean }> = [
+      ...normalRanks.map(([k, cards]) => ({ k, cards, pureWild: false })),
+      ...(w >= 3 ? [{ k: WILD_GROUP_KEY, cards: [] as GCard[], pureWild: true }] : []),
+    ];
+    const pairKeys: Array<{ k: number; cards: GCard[]; pureWild: boolean }> = [
+      ...normalRanks.map(([k, cards]) => ({ k, cards, pureWild: false })),
+      ...(w >= 2 ? [{ k: WILD_GROUP_KEY, cards: [] as GCard[], pureWild: true }] : []),
+    ];
+    for (const t of tripleKeys) {
+      if (t.cards.length > 3) continue;
+      for (const p of pairKeys) {
+        if (t.pureWild && p.pureWild) continue;
+        if (!t.pureWild && !p.pureWild && t.k === p.k) continue;
+        const needT = 3 - t.cards.length;
+        const needP = 2 - p.cards.length;
+        if (needT < 0 || needP < 0 || needT + needP !== w) continue;
+        return {
+          type: 'TRIPLE_PAIR',
+          key: t.pureWild ? WILD_GROUP_KEY : cardVal(t.cards[0], level),
+          size: 5,
+          cards,
+        };
       }
     }
   }
@@ -491,7 +502,8 @@ export function analyzePlay(cards: GCard[], level: number): PlayInfo | null {
     if (!dup) {
       const rs = [...base].sort((a, b) => a - b);
       if (rs[rs.length - 1] <= 14) {
-        for (let hi = Math.min(14, Math.max(...rs)); hi >= 3; hi--) {
+        // 变牌可补顺子顶端（如 [3,4,5,6,变] → 3-4-5-6-7），hi 上界需计入变牌数；w=0 时纯牌路径不变
+        for (let hi = Math.min(14, Math.max(...rs) + w); hi >= 3; hi--) {
           const lo = hi - n + 1;
           if (lo < 3) break;
           let missing = 0;
@@ -564,6 +576,71 @@ export function shuffle<T>(arr: T[], rng: () => number = Math.random): T[] {
   return a;
 }
 
+/** 候选组合去重 key（按牌 id 升序） */
+function comboKey(cards: GCard[]): string {
+  return cards.map((c) => c.id).sort((a, b) => a - b).join(',');
+}
+
+/** 非王非变牌的同点组 + 变牌池（供变牌凑对/凑三枚举复用） */
+function normalRankGroups(hand: GCard[], level: number): { groups: Map<number, GCard[]>; wilds: GCard[] } {
+  const wilds = hand.filter((c) => isWild(c, level));
+  const groups = groupByR(hand.filter((c) => c.k === undefined && !isWild(c, level)));
+  return { groups, wilds };
+}
+
+/** 枚举 size(2|3) 张同点组合：纯同点组 + 变牌补缺（普通牌从多到少），末项为纯变牌组 */
+function rankGroupCandidates(groups: Map<number, GCard[]>, wilds: GCard[], size: 2 | 3): GCard[][] {
+  const out: GCard[][] = [];
+  for (const g of groups.values()) {
+    const maxUse = Math.min(size, g.length);
+    const minUse = Math.max(0, size - wilds.length);
+    for (let use = maxUse; use >= minUse; use--) {
+      out.push([...g.slice(0, use), ...wilds.slice(0, size - use)]);
+    }
+  }
+  if (wilds.length >= size) out.push(wilds.slice(0, size));
+  return out;
+}
+
+/** 枚举三带二组合：变牌可补三张/补对/两侧各补，且不共用普通牌或变牌 */
+function triplePairCandidates(groups: Map<number, GCard[]>, wilds: GCard[]): GCard[][] {
+  const out: GCard[][] = [];
+  const entries = [...groups.entries()];
+  // ti/pi = -1 表示该侧全由变牌组成
+  for (let ti = -1; ti < entries.length; ti++) {
+    const tCards = ti >= 0 ? entries[ti][1] : [];
+    const tWildNeed = 3 - Math.min(3, tCards.length);
+    if (tWildNeed < 0 || tWildNeed > wilds.length) continue;
+    const tPicked = [...tCards.slice(0, 3 - tWildNeed), ...wilds.slice(0, tWildNeed)];
+    for (let pi = -1; pi < entries.length; pi++) {
+      if (ti >= 0 && ti === pi) continue;
+      const pCards = pi >= 0 ? entries[pi][1] : [];
+      const pWildNeed = 2 - Math.min(2, pCards.length);
+      if (pWildNeed < 0 || tWildNeed + pWildNeed > wilds.length) continue;
+      const pPicked = [...pCards.slice(0, 2 - pWildNeed), ...wilds.slice(tWildNeed, tWildNeed + pWildNeed)];
+      const combo = [...tPicked, ...pPicked];
+      if (new Set(combo.map((c) => c.id)).size !== combo.length) continue;
+      out.push(combo);
+    }
+  }
+  return out;
+}
+
+/** 统一出口复验：候选组合必须成型且可压上家，取比较点数最小者 */
+function smallestLegalBeat(cands: GCard[][], prev: PlayInfo, level: number): GCard[] | null {
+  let best: GCard[] | null = null;
+  let bestKey = Infinity;
+  for (const cards of cands) {
+    const info = analyzePlay(cards, level);
+    if (!info || !canBeat(prev, info)) continue;
+    if (info.key < bestKey) {
+      bestKey = info.key;
+      best = cards;
+    }
+  }
+  return best;
+}
+
 export function findSmallestBeat(hand: GCard[], prev: PlayInfo, level: number): GCard[] | null {
   const groups = groupByR(hand);
   // 同型找最小能大
@@ -584,32 +661,14 @@ export function findSmallestBeat(hand: GCard[], prev: PlayInfo, level: number): 
     }
     return best;
   }
-  if (prev.type === 'PAIR') {
-    let best: GCard[] | null = null;
-    for (const g of groups.values()) {
-      if (g.length >= 2 && g.every((c) => c.k === undefined) && cardVal(g[0], level) > prev.key) {
-        if (!best || cardVal(g[0], level) < cardVal(best[0], level)) best = g.slice(0, 2);
-      }
-    }
-    return best;
-  }
-  if (prev.type === 'TRIPLE') {
-    let best: GCard[] | null = null;
-    for (const g of groups.values()) {
-      if (g.length >= 3 && g.every((c) => c.k === undefined) && cardVal(g[0], level) > prev.key) {
-        if (!best || cardVal(g[0], level) < cardVal(best[0], level)) best = g.slice(0, 3);
-      }
-    }
-    return best;
+  if (prev.type === 'PAIR' || prev.type === 'TRIPLE') {
+    const size = prev.type === 'PAIR' ? 2 : 3;
+    const { groups: normGroups, wilds } = normalRankGroups(hand, level);
+    return smallestLegalBeat(rankGroupCandidates(normGroups, wilds, size), prev, level);
   }
   if (prev.type === 'TRIPLE_PAIR') {
-    const threeG = [...groups.values()].filter((g) => g.length >= 3 && g.every((c) => c.k === undefined)).sort((a, b) => cardVal(a[0], level) - cardVal(b[0], level));
-    for (const g3 of threeG) {
-      if (cardVal(g3[0], level) <= prev.key) continue;
-      const pairG = [...groups.values()].find((g) => g !== g3 && g.length >= 2 && g.every((c) => c.k === undefined));
-      if (pairG) return [...g3.slice(0, 3), ...pairG.slice(0, 2)];
-    }
-    return null;
+    const { groups: normGroups, wilds } = normalRankGroups(hand, level);
+    return smallestLegalBeat(triplePairCandidates(normGroups, wilds), prev, level);
   }
   // 顺子/连对/钢板：搜索组合
   if (prev.type === 'STRAIGHT') {
@@ -630,7 +689,7 @@ export function findSmallestBeat(hand: GCard[], prev: PlayInfo, level: number): 
         }
       }
     }
-    const bombBeat = findBombBeat(hand, prev, level);
+    const bombBeat = validatedBombBeat(hand, prev, level);
     if (bombBeat) return bombBeat;
     return null;
   }
@@ -643,29 +702,24 @@ export function findSmallestBeat(hand: GCard[], prev: PlayInfo, level: number): 
     return findSeq(hand, len * 3, prev.key, false, true);
   }
   // 同型找不到时：尝试用炸弹/同花顺/王炸压（如对方出对子，提示可用炸弹压）
-  const bombBeat = findBombBeat(hand, prev, level);
+  const bombBeat = validatedBombBeat(hand, prev, level);
   if (bombBeat) return bombBeat;
   return null;
+}
+
+/** 炸弹兜底出口复验：候选必须能被 analyzePlay 识别且 canBeat 为真，杜绝返回非法 4 张炸 */
+function validatedBombBeat(hand: GCard[], prev: PlayInfo, level: number): GCard[] | null {
+  const cards = findBombBeat(hand, prev, level);
+  if (!cards) return null;
+  const info = analyzePlay(cards, level);
+  return info && canBeat(prev, info) ? cards : null;
 }
 
 // 找最小可压炸弹：4炸→5炸→同花顺→王炸（炸弹间张数多者大，同张数比点数；同花顺大于炸弹、小于王炸）
 function findBombBeat(hand: GCard[], prev: PlayInfo, level: number): GCard[] | null {
   if (prev.type === 'ROCKET') return null;
-  const groups = groupByR(hand);
-  const kings = hand.filter((c) => c.k !== undefined);
-  interface Cand { cards: GCard[]; kind: number; n: number; key: number }
-  // kind: 0=普通炸弹(比张数n，同张数比点数key) 1=同花顺(比key) 2=王炸
-  const cands: Cand[] = [];
-  for (const g of groups.values()) {
-    if (g.some((c) => c.k !== undefined)) continue;
-    if (g.length >= 4) cands.push({ cards: g.slice(0, 4), kind: 0, n: g.length, key: cardVal(g[0], level) });
-  }
-  const sf = findStraightFlush(hand);
-  if (sf) cands.push({ cards: sf, kind: 1, n: 5, key: Math.max(...sf.filter((c) => c.k === undefined).map((c) => c.r)) });
-  // 王炸候选：仅四张王才是王炸；两张/三张王不成牌型，绝不能当炸弹压
-  if (kings.length === 4) cands.push({ cards: kings, kind: 2, n: 4, key: 0 });
-
-  const ok = cands.filter((c) => {
+  // 用 bombCandidatesFull 保证 5/6 炸返回完整牌组，与 analyzePlay 的 size 口径一致
+  const ok = bombCandidatesFull(hand, level).filter((c) => {
     if (prev.type === 'BOMB') {
       if (c.kind === 0) return c.n > prev.size || (c.n === prev.size && c.key > prev.key);
       if (c.kind === 1) return prev.size <= 5; // 同花顺只压 4/5 张炸弹（职业规则）
@@ -679,13 +733,7 @@ function findBombBeat(hand: GCard[], prev: PlayInfo, level: number): GCard[] | n
     return true; // 普通牌型：任何炸弹都能压
   });
   if (!ok.length) return null;
-  ok.sort((a, b) => {
-    if (a.kind !== b.kind) return a.kind - b.kind;
-    if (a.kind === 0) return a.n !== b.n ? a.n - b.n : a.key - b.key;
-    if (a.kind === 1) return a.key - b.key;
-    return 0;
-  });
-  return ok[0].cards;
+  return ok[0].cards; // bombCandidatesFull 已按 kind→n→key 升序
 }
 
 // 找 5 张同花色连续（纯牌，不含变牌；变牌补同花顺由出牌校验/理牌负责）
@@ -706,13 +754,16 @@ export function findStraightFlush(hand: GCard[]): GCard[] | null {
 }
 
 // 所有炸弹候选（4炸→5炸→同花顺→王炸 升序；供"连续点提示循环切换"枚举）
-export function bombCandidates(hand: GCard[], level: number): { cards: GCard[]; kind: number; n: number; key: number }[] {
+// fullCards=false 保持历史 4 张截断契约（供被动去重等价护栏）；true 返回完整 5/6 张牌组
+function bombCandidatesCore(
+  hand: GCard[], level: number, fullCards: boolean,
+): { cards: GCard[]; kind: number; n: number; key: number }[] {
   const groups = groupByR(hand);
   const kings = hand.filter((c) => c.k !== undefined);
   const out: { cards: GCard[]; kind: number; n: number; key: number }[] = [];
   for (const g of groups.values()) {
     if (g.some((c) => c.k !== undefined)) continue;
-    if (g.length >= 4) out.push({ cards: g.slice(0, 4), kind: 0, n: g.length, key: cardVal(g[0], level) });
+    if (g.length >= 4) out.push({ cards: g.slice(0, fullCards ? g.length : 4), kind: 0, n: g.length, key: cardVal(g[0], level) });
   }
   for (const s of ['S', 'H', 'C', 'D']) {
     const sc = hand.filter((c) => c.s === s && c.k === undefined);
@@ -734,6 +785,16 @@ export function bombCandidates(hand: GCard[], level: number): { cards: GCard[]; 
   return out;
 }
 
+/** 历史契约：普通炸弹只取同点组前 4 张（n 为整组张数）；与存档联机版等价 */
+export function bombCandidates(hand: GCard[], level: number): { cards: GCard[]; kind: number; n: number; key: number }[] {
+  return bombCandidatesCore(hand, level, false);
+}
+
+/** 完整牌组版：5/6 炸返回全部牌张，cards.length === n，可直接交 analyzePlay / canBeat 消费 */
+export function bombCandidatesFull(hand: GCard[], level: number): { cards: GCard[]; kind: number; n: number; key: number }[] {
+  return bombCandidatesCore(hand, level, true);
+}
+
 // 所有能压 prev 的出牌方案（同型从最小到大，再追加炸弹/同花顺/王炸），供连续点击提示循环切换
 export function allBeats(hand: GCard[], prev: PlayInfo, level: number): GCard[][] {
   const out: GCard[][] = [];
@@ -749,14 +810,24 @@ export function allBeats(hand: GCard[], prev: PlayInfo, level: number): GCard[][
     for (const k of hand.filter((c) => c.k !== undefined)) cands.push(k);
     cands.sort((a, b) => cardVal(a, level) - cardVal(b, level));
     cands.forEach((c) => push([c]));
-  } else if (prev.type === 'PAIR') {
-    norm.filter((g) => g.length >= 2).sort((a, b) => cardVal(a[0], level) - cardVal(b[0], level)).forEach((g) => push(g.slice(0, 2)));
-  } else if (prev.type === 'TRIPLE') {
-    norm.filter((g) => g.length >= 3).sort((a, b) => cardVal(a[0], level) - cardVal(b[0], level)).forEach((g) => push(g.slice(0, 3)));
+  } else if (prev.type === 'PAIR' || prev.type === 'TRIPLE') {
+    // 与 findSmallestBeat 同口径：普通牌 + 变牌补缺组合；按比较点数升序、按牌 id 去重
+    const size = prev.type === 'PAIR' ? 2 : 3;
+    const { groups: normGroups, wilds } = normalRankGroups(hand, level);
+    const seen = new Set<string>();
+    rankGroupCandidates(normGroups, wilds, size)
+      .sort((a, b) => (analyzePlay(a, level)?.key ?? Infinity) - (analyzePlay(b, level)?.key ?? Infinity))
+      .forEach((g) => {
+        const k = comboKey(g);
+        if (!seen.has(k)) { seen.add(k); push(g); }
+      });
   } else if (prev.type === 'TRIPLE_PAIR') {
-    for (const t of norm.filter((g) => g.length >= 3).sort((a, b) => cardVal(a[0], level) - cardVal(b[0], level))) {
-      const p = norm.find((g) => g !== t && g.length >= 2);
-      if (p) push([...t.slice(0, 3), ...p.slice(0, 2)]);
+    // 与 findSmallestBeat 同口径：三张/对子两侧各自可用变牌补缺；按候选顺序去重
+    const { groups: normGroups, wilds } = normalRankGroups(hand, level);
+    const seen = new Set<string>();
+    for (const combo of triplePairCandidates(normGroups, wilds)) {
+      const k = comboKey(combo);
+      if (!seen.has(k)) { seen.add(k); push(combo); }
     }
   } else if (prev.type === 'STRAIGHT') {
     const pushed = new Set<string>();
@@ -768,8 +839,8 @@ export function allBeats(hand: GCard[], prev: PlayInfo, level: number): GCard[][
     const pushed = new Set<string>();
     for (let min = prev.key + 1; min <= 14; min++) { const seq = findSeq(hand, prev.size, min - 1, false, true); if (seq) { const k = seq.map((c) => c.id).sort((a, b) => a - b).join(','); if (!pushed.has(k)) { pushed.add(k); push(seq); } } }
   }
-  // 炸弹/同花顺/王炸（不限同类）
-  for (const b of bombCandidates(hand, level)) push(b.cards);
+  // 炸弹/同花顺/王炸（不限同类；完整 5/6 张牌组，push 内 analyzePlay + canBeat 复验）
+  for (const b of bombCandidatesFull(hand, level)) push(b.cards);
   return out;
 }
 

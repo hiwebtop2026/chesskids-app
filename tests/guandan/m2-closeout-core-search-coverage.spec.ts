@@ -71,8 +71,9 @@ describe('findSmallestBeat · 同型最小压牌', () => {
     const got = findSmallestBeat(sf, prev('STRAIGHT_FLUSH', 8, 5), LEVEL);
     expect(ids(got)).toEqual([...sf].reverse().map(x => x.id)); // 按最高牌降序返回
     const sixBomb = nOf(7, 6, ['S', 'H', 'C', 'D', 'S', 'H']);
+    // 6 张 7 才能压同花顺（职业规则：≥6 张炸弹）；旧 golden 期望 4 张截断属非法结果，已更正
     expect(ids(findSmallestBeat(sixBomb, prev('STRAIGHT_FLUSH', 10, 5), LEVEL)))
-      .toEqual(sixBomb.slice(0, 4).map(x => x.id));
+      .toEqual(sixBomb.map(x => x.id));
   });
 
   it('BOMB / ROCKET：炸弹候选按 kind→张数→点数升序，王炸不可压', () => {

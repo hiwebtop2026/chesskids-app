@@ -790,7 +790,12 @@ export interface AIPlayer {
  */
 export function generateAINames(count: number): string[] {
   const names = ['小贯', '小蛋', '小掼', '阿贯', '阿蛋', '掼神', '蛋王', '牌仙'];
-  const shuffled = [...names].sort(() => Math.random() - 0.5);
+  // Fisher-Yates 均匀洗牌（原 sort(() => Math.random() - 0.5) 比较器非传递，分布有偏）
+  const shuffled = [...names];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
   return shuffled.slice(0, count);
 }
 

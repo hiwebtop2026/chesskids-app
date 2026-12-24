@@ -141,18 +141,75 @@ const DEFAULT_PROFILE: GuandanLearningProfile = {
   lastLearnTime: 0,
 };
 
+/** 数值字段白名单校验：非有限数/越界一律回退默认值，防止畸形存档污染 AI 决策 */
+function safeNumber(v: unknown, min: number, max: number, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+}
+
+const VALID_PLAY_TYPES = new Set<PlayType>([
+  'SINGLE', 'PAIR', 'TRIPLE', 'TRIPLE_PAIR', 'STRAIGHT',
+  'PAIR_SEQ', 'PLANE', 'BOMB', 'STRAIGHT_FLUSH', 'ROCKET',
+]);
+
+/** 逐字段清洗 localStorage 存档：数值范围、数组长度、对象键数均设上限 */
+function sanitizeProfile(input: unknown): GuandanLearningProfile {
+  const p = (input && typeof input === 'object' && !Array.isArray(input))
+    ? input as Record<string, unknown> : {};
+  const ep = (p.evalParams && typeof p.evalParams === 'object' && !Array.isArray(p.evalParams))
+    ? p.evalParams as Record<string, unknown> : {};
+  const evalParams = { ...GD_DEFAULT_PARAMS };
+  for (const k of Object.keys(GD_DEFAULT_PARAMS) as Array<keyof GDEvalParams>) {
+    evalParams[k] = safeNumber(ep[k], -100, 100, GD_DEFAULT_PARAMS[k]);
+  }
+
+  const opponentStyles: Record<string, OpponentStyle> = {};
+  if (p.opponentStyles && typeof p.opponentStyles === 'object' && !Array.isArray(p.opponentStyles)) {
+    for (const [name, raw] of Object.entries(p.opponentStyles as Record<string, unknown>).slice(0, 100)) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const s = raw as Record<string, unknown>;
+      opponentStyles[name] = {
+        aggression: safeNumber(s.aggression, 0, 100, 50),
+        teamwork: safeNumber(s.teamwork, 0, 100, 50),
+        conservatism: safeNumber(s.conservatism, 0, 100, 50),
+        bombFrequency: safeNumber(s.bombFrequency, 0, 1, 0.3),
+        sampleCount: Math.floor(safeNumber(s.sampleCount, 0, 1e6, 0)),
+      };
+    }
+  }
+
+  const openingPatterns: OpeningPattern[] = [];
+  if (Array.isArray(p.openingPatterns)) {
+    for (const raw of p.openingPatterns.slice(0, 200)) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const o = raw as Record<string, unknown>;
+      if (typeof o.firstPlayType !== 'string' || !VALID_PLAY_TYPES.has(o.firstPlayType as PlayType)) continue;
+      openingPatterns.push({
+        firstPlayType: o.firstPlayType as PlayType,
+        firstPlayStrength: safeNumber(o.firstPlayStrength, 0, 100, 0),
+        count: Math.floor(safeNumber(o.count, 0, 1e6, 0)),
+        winRate: safeNumber(o.winRate, 0, 1, 0),
+      });
+    }
+  }
+
+  return {
+    playerElo: safeNumber(p.playerElo, 0, 3000, DEFAULT_PROFILE.playerElo),
+    totalGames: Math.floor(safeNumber(p.totalGames, 0, 1e7, 0)),
+    wins: Math.floor(safeNumber(p.wins, 0, 1e7, 0)),
+    winStreak: Math.floor(safeNumber(p.winStreak, 0, 1e7, 0)),
+    bestStreak: Math.floor(safeNumber(p.bestStreak, 0, 1e7, 0)),
+    evalParams,
+    opponentStyles,
+    openingPatterns,
+    selfPlayRounds: Math.floor(safeNumber(p.selfPlayRounds, 0, 1e6, 0)),
+    lastLearnTime: safeNumber(p.lastLearnTime, 0, Number.MAX_SAFE_INTEGER, 0),
+  };
+}
+
 export function getLearningProfile(): GuandanLearningProfile {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const p = JSON.parse(raw) as GuandanLearningProfile;
-      // 补全默认字段
-      return {
-        ...DEFAULT_PROFILE,
-        ...p,
-        evalParams: { ...GD_DEFAULT_PARAMS, ...p.evalParams },
-      };
-    }
+    if (raw) return sanitizeProfile(JSON.parse(raw));
   } catch {}
   return { ...DEFAULT_PROFILE, evalParams: { ...GD_DEFAULT_PARAMS } };
 }
@@ -275,7 +332,15 @@ export function recordGameResult(
     opponentAggression?: number;
   },
 ): GuandanLearningProfile {
-  const p = { ...profile };
+  // 深拷贝可变嵌套集合，避免原地改写调用方传入的档案（openingPatterns/opponentStyles）
+  const p: GuandanLearningProfile = {
+    ...profile,
+    evalParams: { ...profile.evalParams },
+    openingPatterns: (profile.openingPatterns || []).map((op) => ({ ...op })),
+    opponentStyles: Object.fromEntries(
+      Object.entries(profile.opponentStyles || {}).map(([name, style]) => [name, { ...style }]),
+    ),
+  };
   const aiElo = aiDifficulty === 'auto'
     ? GD_AI_ELO[eloToDifficulty(p.playerElo)]
     : GD_AI_ELO[aiDifficulty];

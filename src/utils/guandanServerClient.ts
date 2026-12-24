@@ -63,6 +63,9 @@ function readToken(code: string): string | null {
 function writeToken(code: string, token: string): void {
   try { sessionStorage.setItem(TOKEN_PREFIX + code.toUpperCase(), token); } catch { /* 隐私模式忽略 */ }
 }
+function clearToken(code: string): void {
+  try { sessionStorage.removeItem(TOKEN_PREFIX + code.toUpperCase()); } catch { /* 隐私模式忽略 */ }
+}
 
 /** 联机地址统一由 netConfig 解析（env → 同源 /ws → 本地开发回退） */
 function wsUrl(): string {
@@ -194,9 +197,18 @@ export class GuandanServerClient {
       case 'GD_STATE':
         this.handlers.onState?.(msg as unknown as GDStateMessage);
         break;
-      case 'GD_ERROR':
-        this.handlers.onError?.(msg as unknown as GDErrorMessage);
+      case 'GD_ERROR': {
+        const m = msg as unknown as GDErrorMessage;
+        if (m.code === 'SERVER_CLOSING') {
+          // 服务器主动关闭：停止自动重连并清理本地房间态，避免陷入重连循环
+          this.manualClose = true;
+          this.roomCode = '';
+          this.token = '';
+          this.pending = [];
+        }
+        this.handlers.onError?.(m);
         break;
+      }
       default:
         break;
     }
@@ -205,6 +217,7 @@ export class GuandanServerClient {
   createRoom(name: string): void {
     this.roomCode = '';
     this.token = '';
+    this.pending = [];
     this.send({ type: 'GD_CREATE', name });
   }
 
@@ -212,6 +225,7 @@ export class GuandanServerClient {
     const c = code.trim().toUpperCase();
     this.roomCode = c;
     this.token = readToken(c) || '';
+    this.pending = [];
     this.send({ type: 'GD_JOIN', roomCode: c, name, token: this.token });
   }
 
@@ -236,16 +250,34 @@ export class GuandanServerClient {
   }
 
   leave(): void {
+    const code = this.roomCode;
     this.rawSend({ type: 'GD_LEAVE' });
+    if (code) clearToken(code);
     this.roomCode = '';
     this.token = '';
+    this.pending = [];
+  }
+
+  /** 放弃服务端通道（降级 P2P / 服务器不可达）：停止自动重连且不发 GD_LEAVE */
+  abandon(): void {
+    this.manualClose = true;
+    this.retries = 3;
+    this.roomCode = '';
+    this.token = '';
+    this.pending = [];
+    if (this.ws) {
+      try { this.ws.close(); } catch { /* 忽略 */ }
+      this.ws = null;
+    }
   }
 
   close(): void {
+    const code = this.roomCode;
     this.manualClose = true;
-    if (this.roomCode && this.ws && this.ws.readyState === WebSocket.OPEN) {
+    if (code && this.ws && this.ws.readyState === WebSocket.OPEN) {
       try { this.ws.send(JSON.stringify({ type: 'GD_LEAVE' })); } catch { /* 忽略 */ }
     }
+    if (code) clearToken(code);
     this.roomCode = '';
     this.token = '';
     this.pending = [];

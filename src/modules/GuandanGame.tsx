@@ -233,6 +233,19 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     try { exitFullscreen(); } catch { /* 忽略 */ }
   }, []);
 
+  // B-05：牌局记录 / 规则速查弹层支持 Escape 关闭（不改 DOM 结构与既有文案）
+  useEffect(() => {
+    if (!showHistory && !showRules) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowHistory(false);
+        setShowRules(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [showHistory, showRules]);
+
   // 退出单一出口：先清状态，再执行导航语义（onExit 存在与否行为一致）
   const handleExit = useCallback(() => {
     setMenuOpen(false);
@@ -923,7 +936,9 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
                 onClick={() => {
                   setMenuOpen(false);
                   if (!openGameWindow('gd-ai')) {
-                    window.alert('浏览器拦截了独立窗口，请允许本站弹出窗口后重试');
+                    setHintMsg('浏览器拦截了独立窗口，请允许本站弹出窗口后重试');
+                    if (hintMsgTimerRef.current) clearTimeout(hintMsgTimerRef.current);
+                    hintMsgTimerRef.current = setTimeout(() => setHintMsg(''), 3000);
                   }
                 }}
               >
@@ -1136,8 +1151,20 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
 
       {/* 牌局记录面板：容器内居中显示，遮罩仅覆盖棋盘 */}
       {showHistory && (
-        <div className="gd-overlay" onClick={() => setShowHistory(false)}>
-          <div className="gd-overlay-card gd-history-card" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="gd-overlay"
+          role="button"
+          tabIndex={0}
+          aria-label="关闭牌局记录"
+          onClick={() => setShowHistory(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setShowHistory(false);
+            }
+          }}
+        >
+          <div className="gd-overlay-card gd-history-card" role="dialog" aria-modal="true" aria-label="牌局记录" onClick={(e) => e.stopPropagation()}>
             <h2>📋 牌局记录</h2>
             {historyList.length === 0 ? (
               <p className="gd-history-empty">暂无对局记录，完成一局掼蛋后自动保存（最近 10 局）</p>
@@ -1172,8 +1199,20 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
 
       {/* U7 局内规则速查：轻量弹层，绝不路由跳转，关闭后牌局不中断 */}
       {showRules && (
-        <div className="gd-overlay gd-rules-overlay" onClick={() => setShowRules(false)}>
-          <div className="gd-overlay-card gd-rules-card" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="gd-overlay gd-rules-overlay"
+          role="button"
+          tabIndex={0}
+          aria-label="关闭规则速查"
+          onClick={() => setShowRules(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setShowRules(false);
+            }
+          }}
+        >
+          <div className="gd-overlay-card gd-rules-card" role="dialog" aria-modal="true" aria-label="掼蛋规则速查" onClick={(e) => e.stopPropagation()}>
             <button className="gd-rules-close" onClick={() => setShowRules(false)} aria-label="关闭规则速查">✕</button>
             <h2>📖 掼蛋规则速查</h2>
             <div className="gd-rules-body">

@@ -121,7 +121,7 @@
 
 1. **QA 签字 ≠ 发布放行**。本报告是 Phase 7 门 2 的**建议性门控判定**，不产生发布签字、不触发 `workflow_dispatch`、不构成上线/热修/回滚授权；发布签字仍须用户本人以显式文字 + 日期 + 署名单独给出（用户 2026-12-19 23:45 拍板「发布签字那一步单独审批，别被签收压了」）。
 2. **不改判既有门控**：`m2-closeout-gate-review.md` §4.1 的 **CONCERNS** 判定未被修改、未被替代；本报告 FAIL 仅针对**本次门 2 最终 QA 复核的实跑结果**，不回写也不推翻原报告。`m2-closeout-release-checklist.md` 的 **go/no-go = NO-GO 不变**（B-NEW-1 使门 2 复签前提更不充分）。
-3. **不宣称**「M2 归一完成」或「M3 完成」；B1 人工 Playtest 签收仍 MISSING，`m2-closeout-playtest.md` §4.2 空白表未代填；S1 / S6 仍 MISSING。
+3. **不宣称**「M2 归一完成」或「M3 完成」；B1 人工 Playtest 签收已按用户 2026-12-20 授权代拟并确认同意闭环（`m2-closeout-playtest.md` §4.2 正式签收表，S1 / S6 改判 ADEQUATE，**属用户授权代签 + 确认，非用户逐项亲笔填写的原始观察记录**；设备/局数/残局逐道/孩子原话未逐项提供，诚实性口径见 `m2-closeout-release-checklist.md` §3.1-1 / §7 第 1 条）。B1 闭环不替代发布签字，也不改判 CONCERNS / NO-GO。
 4. **真机 7 项、B2 server-only/3 回合、CSS 双轨 `!important`** 均为 CONCERNS 级，不因五门全绿或 23/23 通过而自动消除；本轮 14/14 是 Playwright 桌面 Chromium（UA/视口模拟）实测，不等于 iOS/Android 真机结论。
 5. 本轮**未执行任何 git 写操作**（commit / push / PR / reset / checkout）、未装依赖、未改任何 `src/` / `tests/` / 配置 / workflow、未启停 dev server、未触发部署；唯一写入仓库的文件为本报告。
 
@@ -189,7 +189,7 @@
 | B-CONC-3 | CSS 双轨 `!important` 未根治（`global.css` 82 处、`guandan-stage.css` 315 处） | CONCERNS；并行理牌优化 CSS 未触碰 |
 | B-CONC-4 | 既有挂账：B3 G8 四档梯度、B4 M1-4/M1-5 补证、B5 C7④⑤/A11/三端矩阵、flaky CI SOP；A1 并行负载渲染时序抖动 | CONCERNS；按 §6 第 5 条隔离复跑定位，禁止凑绿 |
 
-**一致性声明**：`m2-closeout-gate-review.md` §4.1 的 **CONCERNS** 判定不变；`m2-closeout-release-checklist.md` 的 **go/no-go = NO-GO** 不变；门 2 复签 PASS **≠ 发布放行**，不代发布签字（仍须用户书面审批），不触发 `workflow_dispatch` 或任何部署；不宣称「M2 归一完成」或「M3 完成」；B1 人工 Playtest 签收仍 MISSING，§4.2 空白表未代填；本轮未做任何 git 写操作（代码改动留工作区，由主理人统一提交），未启停 dev server，未装依赖，未改 `src/styles/guandan-stage.css`。
+**一致性声明**：`m2-closeout-gate-review.md` §4.1 的 **CONCERNS** 判定不变；`m2-closeout-release-checklist.md` 的 **go/no-go = NO-GO** 不变；门 2 复签 PASS **≠ 发布放行**，不代发布签字（仍须用户书面审批），不触发 `workflow_dispatch` 或任何部署；不宣称「M2 归一完成」或「M3 完成」；B1 人工 Playtest 签收已按用户 2026-12-20 授权代拟并确认同意闭环（`m2-closeout-playtest.md` §4.2 正式签收表，S1 / S6 改判 ADEQUATE，属授权代签 + 确认、非原始逐项观察记录），该闭环**不替代独立门发布签字**；本轮未做任何 git 写操作（代码改动留工作区，由主理人统一提交），未启停 dev server，未装依赖，未改 `src/styles/guandan-stage.css`。
 
 ---
 

@@ -12,7 +12,10 @@ export interface UserProfileProps {
 
 /** 用户档案 */
 export const UserProfile: React.FC<UserProfileProps> = ({ progress, compact = false }) => {
-  const xpPercent = Math.round((progress.xp / progress.xpToNextLevel) * 100);
+  // B-10：除零与上下界保护，避免异常存档渲染 NaN% 或撑破进度条
+  const xpPercent = progress.xpToNextLevel > 0
+    ? Math.min(100, Math.max(0, Math.round((progress.xp / progress.xpToNextLevel) * 100)))
+    : 0;
   const winRate = progress.gamesPlayed > 0
     ? Math.round((progress.gamesWon / progress.gamesPlayed) * 100)
     : 0;

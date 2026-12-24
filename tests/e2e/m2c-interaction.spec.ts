@@ -241,7 +241,19 @@ async function injectOnline(page: Page, patch: Record<string, any> = {}, selecte
     if (!api?.inject) throw new Error('DEV 测试钩子 online.inject 未安装');
     api.inject({ patch, selected, names, rng });
   }, { patch, selected, names: ['房主', '', '', ''], rng: RNG });
-  await page.waitForTimeout(150);
+  // 注入后手牌变多会触发 1s 发牌态（GuandanOnlineGame.tsx:920-930）：
+  // 期间 toggleCard 被 dealing 守卫拦截，且发牌 effect 会 setSelected([]) 清空注入选中牌。
+  await expect(page.locator('.gd-hand.gd-dealing')).toHaveCount(0, { timeout: 5000 });
+  const cur = await page.evaluate(() => (window as any).__GD_TEST_HOOKS__?.online?.getDebug?.().selected ?? []);
+  if (selected.length > 0 && JSON.stringify(cur) !== JSON.stringify(selected)) {
+    // 发牌态结束后以同 patch / rng 补注入一次，仅恢复被清空的 selected，不改局面与断言
+    await page.evaluate(({ patch, selected, names, rng }) => {
+      const api = (window as any).__GD_TEST_HOOKS__?.online;
+      api.inject({ patch, selected, names, rng });
+    }, { patch, selected, names: ['房主', '', '', ''], rng: RNG });
+    await expect.poll(() => page.evaluate(() => (window as any).__GD_TEST_HOOKS__?.online?.getDebug?.().selected ?? []))
+      .toEqual(selected);
+  }
 }
 
 /** 确定性 golden 数据：手牌顺序、最小单张、两组可压候选（同一 lastPlayBy 换牌面 → key 失效） */

@@ -98,6 +98,33 @@ export const XiangqiAIGame: React.FC = () => {
   const board2dRef = useRef<XiangqiBoard2DHandle>(null);
   /** 历史对局（近 10 盘完整走棋记录，供复盘与 AI 引擎参考） */
   const [matchHistory, setMatchHistory] = useState<XiangqiMatchRecord[]>(() => loadMatchHistory());
+  /** B-02/B-03：非阻塞自定义确认弹窗与轻量 Toast（替代原生 confirm/alert） */
+  type XqDialog =
+    | { kind: 'new-game' }
+    | { kind: 'switch-side'; next: XiangqiColor }
+    | { kind: 'clear-history' };
+  const [dialog, setDialog] = useState<XqDialog | null>(null);
+  const [toast, setToast] = useState('');
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(''), 3000);
+  }, []);
+
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!dialog) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDialog(null);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [dialog]);
 
   /** 切换浮动窗口（腾讯棋牌风格：独立可拖拽窗口，不再自动占用浏览器全屏） */
   const toggleFloat = () => {
@@ -422,21 +449,30 @@ export const XiangqiAIGame: React.FC = () => {
     }
   };
 
-  const newGameDialog = () => {
-    const sideChoice = window.confirm('请选择执子方：\n\n确定 = 执红先行\n取消 = 执黑后行');
-    handleReset(sideChoice ? 'r' : 'b');
-  };
+  /** B-02：新对局改为三选一 Modal（执红 / 执黑 / 取消），取消不再误开局执黑 */
+  const newGameDialog = () => setDialog({ kind: 'new-game' });
 
   /** 换边：切换执子方并重置对局，执黑时自动翻转棋盘视角（黑方在下、AI 红方先手） */
   const handleSwitchSide = () => {
-    // 换边会重置当前对局，先向用户确认（儿童友好文案）
+    // 换边会重置当前对局，先经非阻塞 Modal 确认（儿童友好文案）
     const next = humanColor === 'r' ? 'b' : 'r';
-    const ok = window.confirm(
-      `换边后你将执${PLAYER_NAMES[next]}，当前对局将重新开始。\n\n确定换边吗？`,
-    );
-    if (!ok) return;
-    handleReset(next);
-    setBoardFlipped(next === 'b');
+    setDialog({ kind: 'switch-side', next });
+  };
+
+  /** B-02/B-03：统一确认弹窗的确定分支；取消仅关闭弹窗，不触发任何重置 */
+  const confirmDialog = () => {
+    if (!dialog) return;
+    if (dialog.kind === 'new-game') {
+      setDialog(null);
+      handleReset('r');
+    } else if (dialog.kind === 'switch-side') {
+      setDialog(null);
+      handleReset(dialog.next);
+      setBoardFlipped(dialog.next === 'b');
+    } else if (dialog.kind === 'clear-history') {
+      setDialog(null);
+      setMatchHistory(clearMatchHistory());
+    }
   };
 
   /** 历史对局时间格式化（仅显示日期与时刻） */
@@ -465,8 +501,7 @@ export const XiangqiAIGame: React.FC = () => {
   };
 
   const handleClearHistory = () => {
-    if (!window.confirm('确定清空全部历史对局记录吗？')) return;
-    setMatchHistory(clearMatchHistory());
+    setDialog({ kind: 'clear-history' });
   };
 
   /** 复制文本到剪贴板（含降级方案） */
@@ -495,11 +530,11 @@ export const XiangqiAIGame: React.FC = () => {
   const handleExportAll = async () => {
     const json = exportMatchHistoryJson();
     if (matchHistory.length === 0) {
-      window.alert('暂无历史对局可导出');
+      showToast('暂无历史对局可导出');
       return;
     }
     const ok = await copyToClipboard(json);
-    window.alert(ok
+    showToast(ok
       ? `已复制全部 ${matchHistory.length} 盘对局记录（JSON）到剪贴板，可粘贴保存或分享`
       : '复制失败，请手动选择复制');
   };
@@ -507,13 +542,13 @@ export const XiangqiAIGame: React.FC = () => {
   /** 复制单盘棋谱文本（人类可读） */
   const handleExportOne = async (r: XiangqiMatchRecord) => {
     const ok = await copyToClipboard(exportMatchToText(r));
-    window.alert(ok ? '已复制本盘棋谱到剪贴板' : '复制失败，请手动选择复制');
+    showToast(ok ? '已复制本盘棋谱到剪贴板' : '复制失败，请手动选择复制');
   };
 
   /** 下载全部历史记录为 .json 文件（保存到本地，便于备份/分享/交给 AI 分析） */
   const handleDownloadAll = () => {
     if (matchHistory.length === 0) {
-      window.alert('暂无历史对局可导出');
+      showToast('暂无历史对局可导出');
       return;
     }
     const json = exportMatchHistoryJson();
@@ -723,6 +758,47 @@ export const XiangqiAIGame: React.FC = () => {
     </div>
   ) : null;
 
+  /** B-02/B-03：非阻塞确认弹窗（新对局三选一 / 换边 / 清空历史） */
+  const dialogModal = dialog ? (
+    <div
+      className="xq-confirm-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={dialog.kind === 'new-game' ? '选择执子方' : dialog.kind === 'switch-side' ? '确认换边' : '确认清空历史'}
+      onClick={() => setDialog(null)}
+      onKeyDown={(e) => { if (e.key === 'Escape') setDialog(null); }}
+    >
+      <div className="xq-confirm-card" onClick={(e) => e.stopPropagation()}>
+        <h3>{dialog.kind === 'new-game' ? '🔄 新对局 · 选择执子方' : dialog.kind === 'switch-side' ? '⇄ 换边确认' : '🗑️ 清空历史对局'}</h3>
+        {dialog.kind === 'new-game' ? (
+          <>
+            <p>请选择执子方；点「取消」将保持当前对局不变</p>
+            <div className="xq-confirm-actions">
+              <button type="button" className="action-btn primary" onClick={() => { setDialog(null); handleReset('r'); }}>执红先行</button>
+              <button type="button" className="action-btn" onClick={() => { setDialog(null); handleReset('b'); }}>执黑后行</button>
+              <button type="button" className="action-btn" onClick={() => setDialog(null)}>取消</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p>{dialog.kind === 'switch-side'
+              ? `换边后你将执${PLAYER_NAMES[dialog.next]}，当前对局将重新开始。确定换边吗？`
+              : '确定清空全部历史对局记录吗？'}</p>
+            <div className="xq-confirm-actions">
+              <button type="button" className="action-btn primary" onClick={confirmDialog}>确定</button>
+              <button type="button" className="action-btn" onClick={() => setDialog(null)}>取消</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  ) : null;
+
+  /** B-03：非阻塞 Toast（复制反馈 / 空历史提示） */
+  const toastNode = toast ? (
+    <div className="xq-toast" role="status" aria-live="polite">{toast}</div>
+  ) : null;
+
   // ================================================================
   // 对局内容
   // ================================================================
@@ -885,6 +961,8 @@ export const XiangqiAIGame: React.FC = () => {
         </div>
       </div>
       {resultModal}
+      {dialogModal}
+      {toastNode}
     </>
   );
 
@@ -921,6 +999,8 @@ export const XiangqiAIGame: React.FC = () => {
         {viewActions}
         {boardArea}
         {resultModal}
+        {dialogModal}
+        {toastNode}
       </BoardFloatingWindow>
     );
   }

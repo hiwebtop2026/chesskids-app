@@ -14,7 +14,7 @@
 
 import http from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
-import { attachGuandan } from './guandan.js';
+import { attachGuandan, broadcastServerClosing, rooms as guandanRooms } from './guandan.js';
 
 // 防止单个消息处理异常 / Promise 拒绝导致整个服务器崩溃（否则所有在线玩家同时闪退掉线）
 process.on('uncaughtException', (err) => {
@@ -25,8 +25,36 @@ process.on('unhandledRejection', (reason) => {
 });
 
 const PORT = Number(process.env.PORT) || 3001;
-// 生产环境建议保持 127.0.0.1（仅反代可达），本地联调可 HOST=0.0.0.0
-const HOST = process.env.HOST || '0.0.0.0';
+// 默认只监听本机（仅反代可达）；需要局域网联调时显式 HOST=0.0.0.0
+const HOST = process.env.HOST || '127.0.0.1';
+
+// Origin 白名单：默认允许同源、无 Origin 的非浏览器客户端及本地开发端口；
+// 生产部署可通过 WS_ALLOWED_ORIGINS 逗号分隔配置（支持完整 origin 或裸 host）。
+const ALLOWED_ORIGINS = new Set(
+  String(process.env.WS_ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean),
+);
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+const LOCAL_DEV_PORTS = new Set(['3000', '3001', '4173', '5173']);
+
+function isOriginAllowed(origin, req) {
+  if (!origin) return true; // 非浏览器客户端无 Origin，由 IP 速率限制约束
+  if (ALLOWED_ORIGINS.has(origin)) return true;
+  try {
+    const u = new URL(origin);
+    if (ALLOWED_ORIGINS.has(u.host)) return true;
+    if (u.host === req.headers.host) return true; // 同源（含 443 反代）
+    if (LOCAL_HOSTS.has(u.hostname) && LOCAL_DEV_PORTS.has(u.port)) return true;
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+// 每 IP 连接数与消息速率限制（防止单客户端刷爆房间/内存）
+const MAX_CONNECTIONS_PER_IP = 20;
+const MAX_MESSAGES_PER_SEC_PER_IP = 60;
+const connectionsByIp = new Map();
+const messageRateByIp = new Map();
 
 // 掼蛋测试专用确定性开关：由 server/guandan.js 读取 GD_TEST_SEED / GD_TEST_FIRST_SEAT；
 // 未设置时服务端保持 crypto.randomInt + Math.random 默认行为不变。
@@ -134,6 +162,7 @@ const httpServer = http.createServer((req, res) => {
       uptimeSec: Math.round(process.uptime()),
       sockets: wss.clients.size,
       rooms: { total: rooms.size, waiting, byGame: roomsByGame },
+      guandanRooms: guandanRooms.size,
       heartbeatIntervalMs: HEARTBEAT_INTERVAL,
       roomTtlMs: RELAY_ROOM_TTL_MS,
     });
@@ -149,17 +178,37 @@ const httpServer = http.createServer((req, res) => {
 });
 
 // maxPayload：限制单条消息大小（语音 base64 上限 96KB + 余量），防止恶意超大消息撑爆内存
-const wss = new WebSocketServer({ server: httpServer, maxPayload: 128 * 1024 });
+// verifyClient：拒绝跨域 WebSocket 握手（CSWSH）
+const wss = new WebSocketServer({
+  server: httpServer,
+  maxPayload: 128 * 1024,
+  verifyClient: (info, done) => done(isOriginAllowed(info.origin, info.req), 403, 'Forbidden origin'),
+});
 
 httpServer.listen(PORT, HOST, () => {
   console.log(`[ChessKids] 联网对战服务器已启动: ws://${HOST}:${PORT} ，探活 http://${HOST}:${PORT}/healthz`);
 });
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  const clientIp = req?.socket?.remoteAddress || 'unknown';
+  const ipConns = (connectionsByIp.get(clientIp) || 0) + 1;
+  if (ipConns > MAX_CONNECTIONS_PER_IP) {
+    try { ws.close(1008, 'too many connections'); } catch { /* 忽略 */ }
+    return;
+  }
+  connectionsByIp.set(clientIp, ipConns);
+  let released = false;
+  const releaseConn = () => {
+    if (released) return;
+    released = true;
+    const left = (connectionsByIp.get(clientIp) || 1) - 1;
+    if (left > 0) connectionsByIp.set(clientIp, left);
+    else connectionsByIp.delete(clientIp);
+  };
   console.log('[ChessKids] 新客户端连接');
 
   // 掼蛋服务端权威会话（与下方的国际象棋中继共用同一端口，按消息前缀 GD_ 分发）
-  const guandan = attachGuandan(ws);
+  const guandan = attachGuandan(ws, clientIp);
 
   // 为每个连接初始化心跳状态
   ws.isAlive = true;
@@ -169,6 +218,15 @@ wss.on('connection', (ws) => {
   });
 
   ws.on('message', (raw) => {
+    const now = Date.now();
+    const bucket = messageRateByIp.get(clientIp) || { window: now, count: 0 };
+    if (now - bucket.window > 1000) { bucket.window = now; bucket.count = 0; }
+    bucket.count += 1;
+    messageRateByIp.set(clientIp, bucket);
+    if (bucket.count > MAX_MESSAGES_PER_SEC_PER_IP) {
+      sendTo(ws, { type: 'ERROR', code: 'RATE_LIMITED', message: '消息过于频繁' });
+      return;
+    }
     let msg;
     try {
       msg = JSON.parse(raw.toString());
@@ -380,6 +438,7 @@ wss.on('connection', (ws) => {
   });
 
   ws.on('close', () => {
+    releaseConn();
     guandan.handleClose();
     handleLeave(ws);
     console.log('[ChessKids] 客户端断开连接');
@@ -387,6 +446,7 @@ wss.on('connection', (ws) => {
 
   ws.on('error', (err) => {
     console.error('[ChessKids] 连接错误:', err.message);
+    releaseConn();
     guandan.handleClose();
     handleLeave(ws);
   });
@@ -445,6 +505,9 @@ heartbeatTimer.unref?.();
 
 const roomSweepTimer = setInterval(() => {
   const now = Date.now();
+  for (const [ip, bucket] of messageRateByIp) {
+    if (now - bucket.window > 5000) messageRateByIp.delete(ip);
+  }
   for (const [code, room] of rooms) {
     if (room.players.size === 0) {
       rooms.delete(code);
@@ -473,6 +536,9 @@ function shutdown(signal) {
 
   clearInterval(heartbeatTimer);
   clearInterval(roomSweepTimer);
+
+  // 先通知掼蛋客户端（复用 GD_ERROR 结构），避免其误判为网络中断而反复重连
+  broadcastServerClosing();
 
   for (const client of wss.clients) {
     sendTo(client, { type: 'ERROR', code: 'SERVER_CLOSING', message: '服务器已关闭' });

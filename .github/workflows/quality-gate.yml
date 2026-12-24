@@ -1,0 +1,45 @@
+name: Quality Gate
+
+# 测试与质量门禁（D-QA-01）：PR 与手动触发时强制跑五道质量门，
+# 只出质量结论、不部署、不触碰 deploy.yml、不恢复 on.push。
+# 发布审批门仍由 deploy.yml 的 workflow_dispatch 独立控制，
+# 发布签字仍须用户单独人工审批。
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci || npm install
+
+      - name: Lint (tsc --noEmit)
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
+
+      - name: Unit tests (Vitest)
+        run: npm test
+
+      - name: Coverage (80% threshold on Guandan engine)
+        run: npm run test:coverage
+
+      - name: E2E tests (Playwright)
+        run: npm run test:e2e

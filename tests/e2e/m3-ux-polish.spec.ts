@@ -18,13 +18,32 @@ import { test, expect, type Page, type Browser } from '@playwright/test';
 
 test.use({ baseURL: 'http://127.0.0.1:3000' });
 
+// ----------------------------------------------------------------------
+// D-QA-10：全局 pageerror 护栏（仅对本 spec 生效，避免影响既有 spec 的
+// 非致命预期异常）。每个 fixture page 自动收集未捕获异常并在 teardown 断言为空；
+// 自建 browser.newContext() 的页面用 attachErrorGuard() 显式挂同样的护栏。
+// ----------------------------------------------------------------------
+const pageErrors = new WeakMap<Page, string[]>();
+function attachErrorGuard(page: Page): void {
+  const errs: string[] = [];
+  pageErrors.set(page, errs);
+  page.on('pageerror', (e) => errs.push(e.message));
+}
+test.beforeEach(async ({ page }) => {
+  attachErrorGuard(page);
+});
+test.afterEach(async ({ page }) => {
+  expect(pageErrors.get(page) ?? [], '页面不应产生未捕获异常（pageerror）').toEqual([]);
+});
+
 const IPHONE_SAFARI_UA =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
 const NAMES = ['你', '对手A', '队友', '对手B'];
 const RNG = 0.3;
 
-/** 固定随机源 + AI 思考定时器门控（仅控制时钟/随机源，不改产品逻辑） */
-const INIT = () => {
+/** 固定随机源 + AI 思考定时器门控（仅控制时钟/随机源，不改产品逻辑）
+ *  tickMs 由 addInitScript 参数传入，避免页面内闭包引用未定义外层变量。 */
+const INIT = (tickMs: number) => {
   const pending = new Map<number, { fn: (...a: any[]) => void; args: any[] }>();
   let seq = 900000;
   const origSet = window.setTimeout.bind(window);
@@ -43,7 +62,7 @@ const INIT = () => {
     else origClear(id);
   }) as any;
   window.setInterval = ((fn: any, ms?: number, ...args: any[]) =>
-    ms === 1000 ? 777777 : origInterval(fn, ms as any, ...args)) as any;
+    ms === 1000 ? origInterval(fn, tickMs, ...args) : origInterval(fn, ms as any, ...args)) as any;
   (window as any).__gd = {
     pending: () => pending.size,
     flush: (n = 1) => {
@@ -66,7 +85,7 @@ async function quiet(page: Page) {
 }
 
 async function openAi(page: Page) {
-  await page.addInitScript(INIT);
+  await page.addInitScript(INIT, 777777);
   await page.goto('/?popup=gd-ai', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.gd3-stage.gd-table')).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('.gd-hand .gd-card')).toHaveCount(27, { timeout: 20_000 });
@@ -75,7 +94,7 @@ async function openAi(page: Page) {
 }
 
 async function openOnline(page: Page) {
-  await page.addInitScript(INIT);
+  await page.addInitScript(INIT, 777777);
   await page.goto('/?popup=gd-online', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.gd-online-card')).toBeVisible({ timeout: 20_000 });
 }
@@ -506,4 +525,330 @@ test('M1 [Playwright 注入近似，非真机 PASS] .gd-home-back 与 .gd-top-ha
   const hr = (await home.boundingBox())!;
   const tr = (await handle.boundingBox())!;
   expect(Math.abs(hr.y - tr.y)).toBeLessThanOrEqual(1);
+});
+
+// ======================================================================
+// 第一批优化追加用例（D-QA-04 / D-QA-10）：
+// U7 弹层几何、U2/U3 音效震动、U4 超时说明、U5 notice 自动清除、
+// U8 房间号回车、M7 标题键盘激活、E1 引导 9s 收起与主动唤起。
+// 既有 13 条断言完全保留；无 test.skip / test.fixme / retries。
+// ======================================================================
+
+/** 音频与震动计数桩：记录合成器起振频率与 navigator.vibrate 参数 */
+const AUDIO_STUB = () => {
+  const rec = { tones: [] as { type: string; freq: number }[], vibrates: [] as unknown[] };
+  (window as any).__gdAudio = rec;
+  const gain = () => ({
+    gain: { value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} },
+    connect() {},
+  });
+  class FakeAudioContext {
+    state = 'running';
+    currentTime = 0;
+    sampleRate = 44100;
+    destination = {};
+    createGain() { return gain(); }
+    createOscillator() {
+      const osc: any = {
+        type: 'sine',
+        frequency: {
+          setValueAtTime(f: number) { rec.tones.push({ type: osc.type, freq: f }); },
+          exponentialRampToValueAtTime() {},
+        },
+        connect() {},
+        start() {},
+        stop() {},
+      };
+      return osc;
+    }
+    createBuffer(_c: number, len: number) { return { getChannelData: () => new Float32Array(len) }; }
+    createBufferSource() { return { buffer: null, connect() {}, start() {}, stop() {} }; }
+    createBiquadFilter() { return { type: '', frequency: { value: 0 }, Q: { value: 0 }, connect() {} }; }
+    resume() { return Promise.resolve(); }
+  }
+  (window as any).AudioContext = FakeAudioContext;
+  (window as any).webkitAudioContext = FakeAudioContext;
+  Object.defineProperty(navigator, 'vibrate', {
+    configurable: true,
+    value: (p: unknown) => { rec.vibrates.push(p); return true; },
+  });
+};
+
+/** 从确定性牌堆取四张王组成 ROCKET（analyzePlay=ROCKET，触发 U2 音画/震动分支） */
+async function computeRocket(page: Page) {
+  return page.evaluate(async ({ names, rng }) => {
+    const room = await import('/src/engine/guandan/room.ts');
+    const core = await import('/src/engine/guandan/core.ts');
+    const st = room.gdNewGame(2, names, 1, 0, null, () => rng);
+    const jokers = st.hands.flat().filter((c: any) => c.k !== undefined).slice(0, 4);
+    const info = core.analyzePlay(jokers, st.level);
+    if (info?.type !== 'ROCKET') throw new Error('无法构造 ROCKET 夹具');
+    return { cards: jokers, ids: jokers.map((c: any) => c.id) };
+  }, { names: NAMES, rng: RNG });
+}
+
+const audioState = (page: Page) => page.evaluate(() => (window as any).__gdAudio);
+
+/** 打开规则速查弹层并验证卡片完整位于视口内、顶层命中卡片；关闭后操作区/手牌可点 */
+async function assertRulesOverlayViewport(page: Page, width: number, height: number, handCount: number) {
+  await expect(page.locator('.gd-rules-overlay')).toBeVisible();
+  // 舞台横向溢出已由 src/styles/guandan-stage.css:24 的 overflow:clip !important 根治，
+  // 不归一化 scrollLeft，直接校验弹层真实几何。
+  const card = page.locator('.gd-rules-card');
+  const b = (await card.boundingBox())!;
+  expect(b.x).toBeGreaterThanOrEqual(0);
+  expect(b.y).toBeGreaterThanOrEqual(0);
+  expect(b.x + b.width).toBeLessThanOrEqual(width + 1);
+  expect(b.y + b.height).toBeLessThanOrEqual(height + 1);
+  expect(b.width).toBeGreaterThan(200);
+  expect(b.height).toBeGreaterThan(100);
+  const hit = await page.evaluate(() => {
+    const c = document.querySelector('.gd-rules-card')!;
+    const r = c.getBoundingClientRect();
+    const top = document.elementFromPoint(r.x + r.width / 2, r.y + Math.min(30, r.height / 2));
+    return !!top && (top === c || c.contains(top));
+  });
+  expect(hit).toBe(true);
+
+  await page.locator('.gd-rules-close').click();
+  await expect(page.locator('.gd-rules-overlay')).toHaveCount(0);
+  const playBtn = page.locator('.gd-actions .gd-btn-play');
+  await expect(playBtn).toBeVisible();
+  expect(await page.evaluate(() => {
+    const el = document.querySelector('.gd-actions .gd-btn-play')!;
+    const r = el.getBoundingClientRect();
+    const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return !!top && (top === el || el.contains(top));
+  })).toBe(true);
+  await expect(page.locator('.gd-hand .gd-card')).toHaveCount(handCount);
+}
+
+test('U7② 单机：320×568 与 390×844 下规则卡片完整在视口内、关闭后操作区无残留遮挡', async ({ browser }: { browser: Browser }) => {
+  for (const vp of [{ width: 320, height: 568 }, { width: 390, height: 844 }]) {
+    const context = await browser.newContext({ baseURL: 'http://127.0.0.1:3000', viewport: vp });
+    const page = await context.newPage();
+    attachErrorGuard(page);
+    await quiet(page);
+    await openAi(page);
+    const handCount = await page.locator('.gd-hand .gd-card').count();
+    await page.locator('.gd-top-handle').click();
+    await page.locator('.gd-menu-btn', { hasText: '规则速查' }).click();
+    await assertRulesOverlayViewport(page, vp.width, vp.height, handCount);
+    expect(pageErrors.get(page) ?? []).toEqual([]);
+    await context.close();
+  }
+});
+
+test('U7③ 联机：320×568 与 390×844 下规则卡片完整在视口内、关闭后操作区无残留遮挡', async ({ browser }: { browser: Browser }) => {
+  for (const vp of [{ width: 320, height: 568 }, { width: 390, height: 844 }]) {
+    const context = await browser.newContext({ baseURL: 'http://127.0.0.1:3000', viewport: vp });
+    const page = await context.newPage();
+    attachErrorGuard(page);
+    await quiet(page);
+    await openOnline(page);
+    await injectOnline(page, { current: 0, turnStart: 0, lastPlay: null, lastPlayBy: -1, roundPlays: [], roundId: 0 });
+    const handCount = await page.locator('.gd-hand .gd-card').count();
+    await page.locator('.gd-top-handle').click();
+    await page.locator('.gd-menu-btn', { hasText: '规则速查' }).click();
+    await assertRulesOverlayViewport(page, vp.width, vp.height, handCount);
+    expect(pageErrors.get(page) ?? []).toEqual([]);
+    await context.close();
+  }
+});
+
+test('U2① 音效/震动开启：王炸触发 bomb 音效（sawtooth 150Hz）与长震动', async ({ page }) => {
+  await quiet(page);
+  await page.addInitScript(AUDIO_STUB);
+  await openAi(page);
+  await page.evaluate(() => { (window as any).__gdAudio.tones.length = 0; (window as any).__gdAudio.vibrates.length = 0; });
+  const rocket = await computeRocket(page);
+  await injectAi(page, {
+    current: 0, turnStart: 0, phase: 'playing',
+    lastPlay: { player: 3, cards: rocket.cards }, lastPlayBy: 3,
+    roundPlays: [{ player: 3, cards: rocket.cards, roundId: 0 }], roundId: 0,
+  });
+  const s = await audioState(page);
+  expect(s.tones.some((t: any) => t.type === 'sawtooth' && t.freq === 150)).toBe(true);
+  expect(s.vibrates).toContainEqual([40, 30, 60, 30, 80]);
+});
+
+test('U2② 音效/震动关闭：王炸分支不产生起振与震动', async ({ page }) => {
+  await quiet(page);
+  await page.addInitScript(() => {
+    localStorage.setItem('gd_sfx', '0');
+    localStorage.setItem('gd_vibrate', '0');
+  });
+  await page.addInitScript(AUDIO_STUB);
+  await openAi(page);
+  await page.evaluate(() => { (window as any).__gdAudio.tones.length = 0; (window as any).__gdAudio.vibrates.length = 0; });
+  const rocket = await computeRocket(page);
+  await injectAi(page, {
+    current: 0, turnStart: 0, phase: 'playing',
+    lastPlay: { player: 3, cards: rocket.cards }, lastPlayBy: 3,
+    roundPlays: [{ player: 3, cards: rocket.cards, roundId: 0 }], roundId: 0,
+  });
+  const s = await audioState(page);
+  expect(s.tones).toEqual([]);
+  expect(s.vibrates).toEqual([]);
+});
+
+test('U3 轮到我边沿触发 turn 音效（660Hz sine），音效关闭时静默', async ({ browser }: { browser: Browser }) => {
+  for (const sfx of ['1', '0']) {
+    const context = await browser.newContext({ baseURL: 'http://127.0.0.1:3000' });
+    const page = await context.newPage();
+    attachErrorGuard(page);
+    await quiet(page);
+    await page.addInitScript((v: string) => localStorage.setItem('gd_sfx', v), sfx);
+    await page.addInitScript(AUDIO_STUB);
+    await openAi(page);
+    await page.evaluate(() => { (window as any).__gdAudio.tones.length = 0; });
+    await injectAi(page, { current: 0, turnStart: 0, lastPlay: null, lastPlayBy: -1, roundPlays: [], roundId: 0 });
+    const s = await audioState(page);
+    const hasTurn = s.tones.some((t: any) => t.type === 'sine' && t.freq === 660);
+    expect(hasTurn).toBe(sfx === '1');
+    expect(pageErrors.get(page) ?? []).toEqual([]);
+    await context.close();
+  }
+});
+
+test('U4 联机 15s 超时自动出最小牌并给出「⏱ 超时，已自动出最小牌」说明', async ({ page }) => {
+  await quiet(page);
+  // 1000ms → 100ms：15 步约 1.5s，留出 injectOnline 发牌动画结束窗口，避免超时先于前置断言触发
+  await page.addInitScript(INIT, 100);
+  await page.goto('/?popup=gd-online', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.gd-online-card')).toBeVisible({ timeout: 20_000 });
+  await injectOnline(page, { current: 0, turnStart: 0, lastPlay: null, lastPlayBy: -1, roundPlays: [], roundId: 0 });
+  await expect(page.locator('.gd-hand .gd-card')).toHaveCount(27);
+  await expect(page.locator('.gd-online-notice')).toBeVisible({ timeout: 4000 });
+  await expect(page.locator('.gd-online-notice')).toContainText('⏱ 超时，已自动出最小牌');
+  await expect(page.locator('.gd-hand .gd-card')).toHaveCount(26);
+});
+
+test('U5 联机普通 notice 3.5s 后自动清除', async ({ page }) => {
+  await quiet(page);
+  await openOnline(page);
+  const fx = await computeFixtures(page);
+  expect(fx.unbeatable).not.toBeNull();
+  await injectOnline(page, {
+    current: 0, turnStart: 0,
+    lastPlay: { player: 3, cards: fx.unbeatable!.cards }, lastPlayBy: 3,
+    roundPlays: [{ player: 3, cards: fx.unbeatable!.cards, roundId: 0 }], roundId: 0,
+  }, []);
+  await page.locator('.gd-btn-hint').click();
+  await expect(page.locator('.gd-online-notice')).toContainText('没有可压的牌，可点"不出"', { timeout: 3000 });
+  await expect(page.locator('.gd-online-notice')).toHaveCount(0, { timeout: 6000 });
+});
+
+test('U8 联机房间号：不足 4 位按 Enter 不提交，满 6 位按 Enter 进入 connecting', async ({ page }) => {
+  await quiet(page);
+  // 挂起 WebSocket，使 joinRoom 稳定停在 connecting 态，避免服务器响应快慢造成用例抖动
+  await page.addInitScript(() => {
+    (window as any).WebSocket = class {
+      readyState = 0;
+      onopen: any = null;
+      onerror: any = null;
+      onmessage: any = null;
+      onclose: any = null;
+      send() {}
+      close() {}
+    };
+  });
+  await openOnline(page);
+  const input = page.locator('input[aria-label="房间号"]');
+  const joinBtn = page.locator('.gd-online-join button');
+  await expect(input).toHaveAttribute('placeholder', '6 位房间号（兼容旧 7 位）');
+  await input.fill('ABC');
+  await expect(joinBtn).toBeDisabled();
+  await input.press('Enter');
+  await expect(input).toHaveValue('ABC');
+  await expect(joinBtn).toBeDisabled();
+  await expect(page.locator('.gd-online-btns button')).toHaveText('创建房间');
+  await input.fill('ABCDEF');
+  await expect(joinBtn).toBeEnabled();
+  await input.press('Enter');
+  await expect(page.locator('.gd-online-btns button')).toHaveText('创建中…');
+  await expect(joinBtn).toBeDisabled();
+  await expect.poll(() => page.evaluate(() => (window as any).__GD_TEST_HOOKS__?.online?.getDebug?.().status)).toBe('connecting');
+});
+
+test('M7③ 标题 h1 支持键盘 Enter 激活返回首页', async ({ page }) => {
+  await quiet(page);
+  await enterModuleViaSiteNav(page, '棋类游戏', '.game-card-chess');
+  const title = page.locator('.app-title');
+  await expect(title).toHaveAttribute('role', 'button');
+  await expect(title).toHaveAttribute('tabindex', '0');
+  await title.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.app-home')).toBeVisible();
+});
+
+test('E1 补充：引导条 9s 自动收起；菜单「📱 全屏游玩」可主动唤起且展开步骤', async ({ browser }: { browser: Browser }) => {
+  const context = await browser.newContext({
+    baseURL: 'http://127.0.0.1:3000',
+    userAgent: IPHONE_SAFARI_UA,
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  const page = await context.newPage();
+  attachErrorGuard(page);
+  await quiet(page);
+  await enterGuandanViaSiteNav(page, '人机对战');
+  const guide = page.locator('.gd-standalone-guide');
+  await expect(guide).toBeVisible();
+  await expect(guide).toHaveCount(0, { timeout: 11_000 });
+  expect(await page.evaluate(() => localStorage.getItem('gd-standalone-guide-dismissed'))).toBeNull();
+
+  await page.locator('.gd-top-handle').click();
+  await page.locator('.gd-menu-btn', { hasText: '全屏游玩' }).click();
+  await expect(page.locator('.gd-standalone-guide')).toBeVisible();
+  await expect(page.locator('.gd-standalone-steps')).toBeVisible();
+  expect(pageErrors.get(page) ?? []).toEqual([]);
+  await context.close();
+});
+
+test('U7④ 390×844 不归一化回归：overflow:clip 后点击菜单打开规则速查不再左移裁切', async ({ browser }: { browser: Browser }) => {
+  const context = await browser.newContext({ baseURL: 'http://127.0.0.1:3000', viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  attachErrorGuard(page);
+  await quiet(page);
+  await openAi(page);
+  const handCount = await page.locator('.gd-hand .gd-card').count();
+  await page.locator('.gd-top-handle').click();
+  await page.locator('.gd-menu-btn', { hasText: '规则速查' }).click();
+  await expect(page.locator('.gd-rules-overlay')).toBeVisible();
+
+  // 不归一化 scrollLeft：舞台 overflow:clip 后菜单焦点滚动不得令绝对定位弹层左移
+  const stage = await page.evaluate(() => {
+    const st = document.querySelector('.gd3-stage.gd-table') as HTMLElement;
+    return { scrollLeft: st.scrollLeft, overflowX: getComputedStyle(st).overflowX };
+  });
+  expect(stage.scrollLeft).toBe(0);
+  expect(stage.overflowX).toBe('clip');
+
+  const b = (await page.locator('.gd-rules-card').boundingBox())!;
+  expect(b.x).toBeGreaterThanOrEqual(0);
+  expect(b.y).toBeGreaterThanOrEqual(0);
+  expect(b.x + b.width).toBeLessThanOrEqual(391);
+  expect(b.y + b.height).toBeLessThanOrEqual(845);
+  expect(await page.evaluate(() => {
+    const c = document.querySelector('.gd-rules-card')!;
+    const r = c.getBoundingClientRect();
+    const top = document.elementFromPoint(r.x + r.width / 2, r.y + Math.min(30, r.height / 2));
+    return !!top && (top === c || c.contains(top));
+  })).toBe(true);
+
+  await page.locator('.gd-rules-close').click();
+  await expect(page.locator('.gd-rules-overlay')).toHaveCount(0);
+  const playBtn = page.locator('.gd-actions .gd-btn-play');
+  await expect(playBtn).toBeVisible();
+  expect(await page.evaluate(() => {
+    const el = document.querySelector('.gd-actions .gd-btn-play')!;
+    const r = el.getBoundingClientRect();
+    const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return !!top && (top === el || el.contains(top));
+  })).toBe(true);
+  await expect(page.locator('.gd-hand .gd-card')).toHaveCount(handCount);
+  expect(pageErrors.get(page) ?? []).toEqual([]);
+  await context.close();
 });

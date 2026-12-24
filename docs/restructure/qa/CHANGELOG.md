@@ -1,17 +1,17 @@
-# 远端 `main` 变更日志 — 本轮掼蛋重构（PR #11–#24）
+# 远端 `main` 变更日志 — 本轮掼蛋重构（PR #11–#28）
 
 | 项 | 内容 |
 |---|---|
-| 文档类型 | 变更日志（Changelog · 可核对版）；PR #16 首次入库（309 行，覆盖 PR #11–#15），PR #21 续写至 #20（445 行），本次为**第二次续写 PR #21–#24** |
+| 文档类型 | 变更日志（Changelog · 可核对版）；PR #16 首次入库（309 行，覆盖 PR #11–#15），PR #21 续写至 #20（445 行），PR #25 续写至 #24（572 行），本次为**第三次续写 PR #25–#28** |
 | 汇编 | 路远行（游戏发布与运营管理师），主理人游承峰调度 |
-| 日期 | 2026-12-19（首版 / 第一次续写同日）；2026-12-20（第二次续写，覆盖 M3 首批） |
-| 生成依据 | 只读 `git diff --stat/--numstat/--name-status 8d26cce f963d85`、`git log --graph`/`--format`、`git ls-tree`、`git rev-list`、`git tag -l`；分批口径为各 merge commit 的 `merge^1..merge`；各分支 commit 提交说明；`gh api` 只读查询 PR 合并状态；`gh run view` / `gh api` 与 `curl` 只读线上复核 |
+| 日期 | 2026-12-19（首版 / 第一次续写同日）；2026-12-20（第二次续写，覆盖 M3 首批）；2026-12-23（第三次续写，覆盖 M3 UX 15 项与 A/B 签字归档） |
+| 生成依据 | 只读 `git diff --stat/--numstat/--name-status 8d26cce 2729008`、`git log --graph`/`--format`、`git ls-tree`、`git rev-list`、`git tag -l`；分批口径为各 merge commit 的 `merge^1..merge`；各分支 commit 提交说明；`gh api` 只读查询 PR 与 workflow 运行记录；`gh run view` / `curl` 只读线上复核 |
 | git 基线 | `8d26cce`（`origin/main` 的浅克隆 grafted 边界 / PR #5 merge） |
-| HEAD | `f963d85`（PR #24 merge，2026-12-20 22:34:50 +0800；= `origin/main`，本地 `main` 已 fast-forward 对齐，`git status -sb` 为 `## main`） |
-| 覆盖区间 | `8d26cce..f963d85`，**14 个 PR / 29 个 commit**（14 个 merge commit + 15 个分支 commit；PR #19 含 2 个分支 commit）；若把基线 `8d26cce` 计入可见节点则为 30。本次续写新增 #21 / #22 / #23 / #24 四批，共 8 个 commit（4 merge + 4 分支） |
-| 适用范围 | 本轮工作引入的全部改动；不含仓库自诞生起的完整历史（见 §4.3）；§4.6 的部署运行记录属**运行期事实登记**，不计入 diff 统计 |
-| 质量门 | **引用既有结论、本轮未重跑**：`npm run lint`（`tsc --noEmit`）0、`npm run build` 沙箱守卫抖动后原命令重跑 0、Vitest 10 文件 126 passed、coverage 94.26 / 94.02 / 93.24 / 94.26、Playwright 历史 58 passed / 1 skipped；M3 首批独立复核：`npm run lint` 0、`npm run build` 重跑 0、生产产物钩子泄漏 0、Playwright 退出 UX + 双端 harness 合并跑 **23 passed / 0 skipped**；1200 局 Playtest 复采非法动作 102/102 → 0/0；详见 §5.0 |
-| 交付性质 | 文档汇编与续写，未改动任何源码 / 测试 / 配置 / workflow；本次续写前已按用户拍板完成 PR #23 / #24 合并与本地 `main` fast-forward（合并动作属主理人执行、非本文件汇编）；本次写入仅为本文件状态同步；未执行任何部署或发布工具调用（仅 `gh api` / `gh` 只读查询） |
+| HEAD | `2729008`（PR #28 merge，2026-12-23 02:51:46 +0800；= `origin/main`） |
+| 覆盖区间 | `8d26cce..2729008`，**18 个 PR / 37 个 commit**（18 个 merge commit + 19 个分支 commit；PR #19 含 2 个分支 commit）；若把基线 `8d26cce` 计入可见节点则为 38。本次续写新增 #25 / #26 / #27 / #28 四批，共 8 个 commit（4 merge + 4 分支） |
+| 适用范围 | 本轮工作引入的全部改动；不含仓库自诞生起的完整历史（见 §4.3）；§4.6 的部署运行记录属**运行期事实登记**，不计入 diff 统计；本次「发布资产与文档一致性第一批」的未提交改动亦不计入 `8d26cce..2729008` 已提交 diff |
+| 质量门 | **引用既有结论、本轮未重跑**：`npm run lint`（`tsc --noEmit`）0、`npm run build` 沙箱守卫抖动后原命令重跑 0、Vitest 10 文件 126 passed、coverage 94.26 / 94.02 / 93.24 / 94.26、Playwright 历史 58 passed / 1 skipped、M3 首批 23 passed / 0 skipped；M3 UX 15 项集成轮：`lint` 0、`build` 0（产物 `index-BgYq9AK6.js`）、Vitest 10 文件 126 passed、`m1-layout` 41 passed、`m2c-interaction` 9 passed、`m3-standalone-exit` 14 passed、`m2c-parity-harness` 9 passed / 0 skipped、`m3-ux-polish.spec.ts` **13 passed / 0 failed / 0 skipped**；1200 局 Playtest 复采非法动作 102/102 → 0/0；详见 §5.0 |
+| 交付性质 | 文档汇编与续写；本文件已提交部分覆盖 `8d26cce..2729008`，本次续写与「发布资产与文档一致性第一批」的改动（含 `public/_headers`、`src/components/ThreeJSChessBoard.tsx` DEV 钩子门控及 4 份 qa 文档状态同步）尚未提交，属下一次 PR 交付内容；**未执行任何部署或发布工具调用，未改 `deploy.yml`、未改版本号、未打 tag、未回填版本条目、未改门控判定** |
 
 ---
 
@@ -20,14 +20,14 @@
 | 约定 | 说明 |
 |---|---|
 | 路径 | 一律为仓库相对路径，用反引号标注 |
-| 「总体净变更」 | `git diff --stat 8d26cce f963d85`，即基线与 HEAD 两棵树相减，同一文件跨多批反复修改只计一次 |
+| 「总体净变更」 | `git diff --stat 8d26cce 2729008`，即基线与 HEAD 两棵树相减，同一文件跨多批反复修改只计一次 |
 | 「按 PR 分批」 | 各 merge commit 相对其第一父的差分（`merge^1..merge`），用于还原每一批交付了什么 |
 | 行数口径 | 新增文件 = 插入行数；修改文件 = 插入 + 删除的变更行数（与 `--stat` 的 `| N` 一致） |
 | 文件状态标记 | `A` 新增、`M` 修改、`R083` 重命名（相似度 83%）、`D` 删除 |
 | 「引用既有结论」 | 质量门数值、Playtest 数值、门控判定均引自各 PR 提交说明、`docs/restructure/qa/m2-closeout-gate-review.md`、`docs/restructure/qa/m2-closeout-playtest.md` 与主理人独立复核结论；**本次续写未重跑** lint / build / Vitest / coverage / Playwright / Playtest，见 §5.0 |
 | 「本轮只读实跑」 | 本次续写实际执行的仅为只读 `git` 统计核验、`gh api` 的 PR 状态查询、`gh run view` / `gh api` 的 run 记录查询与 `curl` 线上复核；**不冒充质量门复跑，不冒充发布签字** |
 
-`git log --graph` 显示为 14 个沿第一父相连的 merge commit；除 PR #19 的第二父分支含 2 个 commit（`598d56b` / `cf43b82`）外，其余各分支均为单 commit；PR #11 的 merge `7da32a6` 双亲为 `8d26cce` 与 `ce3a9fa`。注意 #23 与 #24 的 merge 在图上并列（#23 的 merge `429f2aa` 与 #24 的分支 commit `e60c902` 共享父节点 `fd5ba04`），两者先后合入 `main`，但 #24 的分支未包含 #23 的文档改动，故最终树为两批叠加。
+`git log --graph` 显示为 18 个沿第一父相连的 merge commit；除 PR #19 的第二父分支含 2 个 commit（`598d56b` / `cf43b82`）外，其余各分支均为单 commit；PR #11 的 merge `7da32a6` 双亲为 `8d26cce` 与 `ce3a9fa`。注意 #23 与 #24 的 merge 在图上并列（#23 的 merge `429f2aa` 与 #24 的分支 commit `e60c902` 共享父节点 `fd5ba04`），两者先后合入 `main`，但 #24 的分支未包含 #23 的文档改动，故最终树为两批叠加。
 
 ---
 
@@ -35,18 +35,18 @@
 
 | 指标 | 数值 |
 |---|---|
-| 变更文件总数 | **55** |
-| 新增（`A`） | **36** |
+| 变更文件总数 | **62** |
+| 新增（`A`） | **43** |
 | 修改（`M`） | **19** |
 | 删除（`D`） | **0** |
 | 重命名 | 1 次（`R083`，仅出现在 PR #15 分批口径中，净结果表现为新增） |
-| 插入行数 | **9734** |
-| 删除行数 | **1097** |
-| 净增行数 | **8637** |
-| 当前 `main` 文件树 | **216 blob** |
-| 质量门 | 引用既有结论、本轮未重跑：lint / build 全绿（build 沙箱守卫抖动后原命令重跑 0）；Vitest **10 文件 126/126**；coverage **94.26 / 94.02 / 93.24 / 94.26**（阈值 80%）；Playwright 历史 **58 passed / 1 skipped**、M3 首批独立复核 **23 passed / 0 skipped**；1200 局复采非法动作 **0/0** |
+| 插入行数 | **11815** |
+| 删除行数 | **1114** |
+| 净增行数 | **10701** |
+| 当前 `main` 文件树 | **223 blob** |
+| 质量门 | 引用既有结论、本轮未重跑：lint / build 全绿（build 沙箱守卫抖动后原命令重跑 0）；Vitest **10 文件 126/126**；coverage **94.26 / 94.02 / 93.24 / 94.26**（阈值 80%）；Playwright 历史 **58 passed / 1 skipped**、M3 首批 **23 passed / 0 skipped**、M3 UX 15 项独立 spec **13 passed / 0 skipped**；1200 局复采非法动作 **0/0** |
 
-> 相对第一次续写（截至 #20：47 文件 / 8158+ / 1043- / 211 blob），本次新增 8 文件（5 新增 + 3 修改）、1576+ / 54-、5 blob；差额来自 #21–#24 的文档入库与 M3 首批代码 / 测试。
+> 相对第二次续写（截至 #24：55 文件 / 9734+ / 1097- / 216 blob），本次新增 7 文件（6 新增 + 1 修改）、2081+ / 17-、7 blob；差额来自 #25–#28 的文档入库与 M3 UX 15 项代码 / 测试。
 
 ### 1.1 按 PR 分批总表
 
@@ -66,10 +66,14 @@
 | #22 | `fd5ba04` | B1 授权代签闭环 + §4.4 豁免留痕归档 | 3 | 160+ / 30- |
 | #23 | `429f2aa` | 归档用户进 M3 拍板，3.1-2 留痕闭环 | 3 | 5+ / 5- |
 | #24 | `f963d85` | M3 首批：A12/G7 严格双端 harness + 主屏退出体验修复 | 11 | 1212+ / 81- |
-| **分段加总** | — | — | **82**（含跨批重复） | **9904+ / 1267-** |
-| **总体净变更** | `8d26cce..f963d85` | — | **55** | **9734+ / 1097-** |
+| #25 | `31ea215` | CHANGELOG 续写 PR #21–#24 | 1 | 175+ / 48- |
+| #26 | `ae0be1c` | M3 理牌视觉优化 + B-NEW-1 夹具修复与门 2 复签 | 5 | 496+ / 132- |
+| #27 | `7253f11` | A/B 发布审批留痕与 M3 真机 7 项验收清单归档 | 3 | 326+ / 0- |
+| #28 | `2729008` | M3 UX 15 项与 GitHub AI 调研归档 | 9 | 1277+ / 30- |
+| **分段加总** | — | — | **100**（含跨批重复） | **12178+ / 1477-** |
+| **总体净变更** | `8d26cce..2729008` | — | **62** | **11815+ / 1114-** |
 
-> 分段加总比净变更多 27 个文件计数、多 170 行插入、多 170 行删除，原因见 §4.1，属正常现象，不是数据错误。
+> 分段加总比净变更多 38 个文件计数、多 363 行插入、多 363 行删除，原因见 §4.1，属正常现象，不是数据错误。
 
 ---
 
@@ -346,7 +350,78 @@
 - **主屏退出体验修复**：针对「添加到桌面图标后部分界面关闭退出有问题」，修 D-02（`onExit=goHome` 的 SPA 分支跳过清理，`ios-immersive` 残留致 header 不可见）与 D-01（`floating` 默认 true 隐藏 header，牌桌内 🏠 不可见）；改为单一 `handleExit()`、`goHome()` 幂等兜底清 `gd-float-active` 并 `exitFullscreen()`、牌桌内常驻 `.gd-home-back`、standalone 文案分支、卸载成对清理，去掉 `window.close()` 后 150ms 跳首页的竞态。
 - `tests/e2e/m3-standalone-exit.spec.ts`（290 行 / 14 用例）为退出体验回归护栏，修复前 D-01 / D-02 红灯，修复后 14/14 通过；合并跑退出 UX + 双端 harness **23 passed / 0 skipped**，未用 retries / skip / 放宽断言。
 - `docs/restructure/qa/m3-b2-parity-harness.md`（75 行）与 `m3-standalone-exit-ux-report.md`（251 行）为两份交付报告，后者 §11 保留原始 FAIL 清单并附修复复验。
-- **边界如实登记**：本批不宣称「M2 归一完成」；门控仍 CONCERNS、go/no-go 仍 NO-GO、发布签字仍是独立门；7 项真机待验未闭环；CSS 双轨 `!important` 结构未根治。生产产物三个测试钩子标识计数均为 0，无泄漏。
+- **边界如实登记**：本批不宣称「M2 归一完成」；门控仍 CONCERNS、go/no-go 仍 NO-GO、发布签字仍是独立门；7 项真机待验未闭环；CSS 双轨 `!important` 结构未根治。生产产物三个测试钩子标识计数均为 0，无泄漏（口径仅覆盖 `__GD_TEST_HOOKS__` / `gdTestLcg` / `GD_TEST_HOOK_ENABLED`；`__CHESS_DEBUG` 由第一批 E-05 补门控）。
+
+### 2.15 PR #25 · `31ea215` — CHANGELOG 续写 PR #21–#24（1 文件，175+ / 48-）
+
+**文件清单（name-status）**
+
+| 状态 | 路径 |
+|---|---|
+| M | `docs/restructure/qa/CHANGELOG.md` |
+
+**内容摘要**（依据分支 commit `db56036` 提交说明）
+
+- 续写 M3 首批与签收归档四批：新增 §2.11–§2.14、§3.5，同步总体统计（55 文件 / 9734+ / 1097- / 29 commit / 216 blob）、挂账状态（B1 / B2 收口）、质量门口径与发布门控判定。
+- 门控仍 CONCERNS、go/no-go 仍 NO-GO，发布签字仍为独立门；本批次为纯文档改动。
+
+### 2.16 PR #26 · `ae0be1c` — M3 理牌视觉优化 + B-NEW-1 夹具修复与门 2 复签（5 文件，496+ / 132-）
+
+**文件清单（name-status）**
+
+| 状态 | 路径 |
+|---|---|
+| A | `docs/restructure/qa/m3-final-qa-signoff.md` |
+| M | `src/modules/GuandanGame.tsx` |
+| M | `src/modules/GuandanOnlineGame.tsx` |
+| M | `src/styles/guandan-stage.css` |
+| M | `tests/e2e/m2c-interaction.spec.ts` |
+
+**内容摘要**（依据分支 commit `d3e333c` 提交说明）
+
+- **理牌视觉优化（ENG-GD-M3-SORT-LAYOUT）**：`src/styles/guandan-stage.css` 末尾追加 136 行独立段，参考腾讯大掼蛋放大牌面 / 点数 / 叠塔露出，横屏矮屏保留横向叠压；4 视口截图达标，`m1-layout` 41 passed。
+- **B-NEW-1 修复（QA-GD-M3-FIX-BNEW1-RESIGN）**：`tests/e2e/m2c-interaction.spec.ts` 移除硬编码 Fiber hook 序号，改走 `__GD_TEST_HOOKS__` 的 `getDebug` / `inject`；两个组件 DEV 门控扩展只读 getter。全套 73/73、隔离 9/9、五门全绿、dist 钩子 0 泄漏（口径说明见 §2.14 / §4.6）。
+- **Phase 7 门 2**：初签 FAIL → 复签 PASS（建议性门控）；原门控 CONCERNS、go/no-go NO-GO 不变，发布签字仍为独立门。
+- **HEAD `ae0be1c` 即用户 2026-12-23 01:08 发布签字与 run `51118897913` 的主基线**（见 §4.6）。
+
+### 2.17 PR #27 · `7253f11` — A/B 发布审批留痕与 M3 真机 7 项清单归档（3 文件，326+ / 0-）
+
+**文件清单（name-status）**
+
+| 状态 | 路径 |
+|---|---|
+| A | `docs/restructure/qa/m3-real-device-checklist.md` |
+| A | `docs/restructure/qa/release-approval-statement.md` |
+| A | `docs/restructure/qa/release-approval-template.md` |
+
+**内容摘要**（依据分支 commit `3018464` 提交说明与归档文档）
+
+- `docs/restructure/qa/release-approval-statement.md`：逐字归档用户「晨晨」2026-12-23 01:08 的 A 发布签字 + B 调试预览重新部署同签，明确**主基线 `ae0be1c`**、CONCERNS / NO-GO 不变、对外不得宣称「M2 归一完成」「M3 完成」「三端已适配」、维持 `package.json` 1.0.0 / 不打 tag / 不回填 CHANGELOG 版本条目、发布签字单独审批且 dispatch 不替代签字。**该签字范围仅限 `ae0be1c`，不得外推至后续 HEAD（含 `2729008`）**。
+- `docs/restructure/qa/m3-real-device-checklist.md`：M3 真机 7 项验收执行清单（性质为清单不是结论），明确 7 项全绿只构成 B-CONC-1 证据、不自动解除 CONCERNS / NO-GO、不替代单独发布签字。
+- `docs/restructure/qa/release-approval-template.md`：发布审批留痕模板。
+
+### 2.18 PR #28 · `2729008` — M3 UX 15 项与 GitHub AI 调研归档（9 文件，1277+ / 30-）
+
+**文件清单（name-status）**
+
+| 状态 | 路径 |
+|---|---|
+| A | `docs/restructure/qa/guandan-ai-research.md` |
+| A | `docs/restructure/qa/m3-ux-polish-plan.md` |
+| A | `tests/e2e/m3-ux-polish.spec.ts` |
+| M | `src/App.tsx` |
+| M | `src/modules/GuandanGame.tsx` |
+| M | `src/modules/GuandanOnlineGame.tsx` |
+| M | `src/styles/global.css` |
+| M | `src/styles/guandan-stage.css` |
+| M | `src/styles/standalone-guide.css` |
+
+**内容摘要**（依据分支 commit `7216ba7` 与 `docs/restructure/qa/m3-ux-polish-plan.md` §5）
+
+- **U1–U8 对局内反馈闭环**与 **M1–M7 移动端 / PWA / 导航视觉一致性**共 15 项 UX 优化（两成员白名单零重叠实现），新增独立回归 `tests/e2e/m3-ux-polish.spec.ts`（509 行 / 13 passed / 0 skipped）。
+- 集成轮质量门（引用 `m3-ux-polish-plan.md` §5.3 既有结论，**本次续写未重跑**）：`lint` 0、`build` 0（产物 `index-BgYq9AK6.js`）、Vitest 10 文件 126 passed、`m1-layout` 41 passed、`m2c-interaction` 9 passed、`m3-standalone-exit` 14 passed、`m2c-parity-harness` 9 passed / 0 skipped、`m3-ux-polish` 13 passed / 0 skipped。
+- `docs/restructure/qa/guandan-ai-research.md`：GitHub 掼蛋开源游戏与 AI 对局调研；其中资产保护门 / 顶炸守卫 / 协同惩罚会改动 C3/C4/C6 决策 golden，列为独立 AI 增强批次，不混入本轮。
+- **注意**：HEAD `2729008` 尚未获得用户发布签字（`release-approval-statement.md` 签字仅限 `ae0be1c`），**不得触发 `workflow_dispatch` 部署本 HEAD**；线上仍为 `ae0be1c` / `index-BTk-39VE.js`。
 
 ---
 
@@ -456,19 +531,52 @@
 
 > 本文件在本次续写过程中的行数增加属**工作区未提交改动**，不在 `8d26cce..f963d85` 的已提交 diff 口径内；如后续提交，属下一次 PR 的交付内容。
 
+### 3.6 第三次续写增量（PR #25–#28，相对第二次续写新增 7 文件）
+
+> 口径：`git diff --numstat f963d85 2729008`。新增 6 文件（5 文档 + 1 测试）、修改 1 文件（此前区间内未改动的 `src/App.tsx`）；另 5 份既有文件（含本文件）在 #25–#28 区间内被续写 / 修改，已计入 §1 总体统计。§3.1–§3.4 为截至 #20 的 47 文件口径，§3.5 为 #21–#24 增量的 8 文件，§3.6 为 #25–#28 增量的 7 文件，合计 **62 文件**。
+
+**新增文件（6）**
+
+| 路径 | 行数 | 来源批次 |
+|---|---|---|
+| `tests/e2e/m3-ux-polish.spec.ts` | 509 | #28 |
+| `docs/restructure/qa/m3-ux-polish-plan.md` | 270 | #28 |
+| `docs/restructure/qa/m3-final-qa-signoff.md` | 196 | #26 |
+| `docs/restructure/qa/m3-real-device-checklist.md` | 175 | #27 |
+| `docs/restructure/qa/release-approval-template.md` | 138 | #27 |
+| `docs/restructure/qa/guandan-ai-research.md` | 115 | #28 |
+
+**新增修改文件（1，此前区间内未改动）**
+
+| 路径 | 变更行数 | 插入 / 删除 | 来源批次 |
+|---|---|---|---|
+| `src/App.tsx` | 63 | 52 / 11 | #28 |
+
+**既有文件行数变化（5，不新增文件计数）**
+
+| 路径 | 区间内变更行数（`f963d85..2729008`） | 插入 / 删除 | 变化来源 |
+|---|---|---|---|
+| `tests/e2e/m2c-interaction.spec.ts` | 252 | 122 / 130 | #26 B-NEW-1 夹具修复 |
+| `src/styles/guandan-stage.css` | 197 | 197 / 0 | #26（+136）+ #28（+61） |
+| `docs/restructure/qa/CHANGELOG.md` | 223 | 175 / 48 | #25 第二次续写 |
+| `src/modules/GuandanGame.tsx` | 118 | 111 / 7 | #26 + #28 |
+| `src/modules/GuandanOnlineGame.tsx` | 145 | 138 / 7 | #26 + #28 |
+
+> 本次第三次续写、以及「发布资产与文档一致性第一批」（`public/_headers`、`src/components/ThreeJSChessBoard.tsx` DEV 门控与 4 份 qa 文档状态同步）均为**工作区未提交改动**，不在 `8d26cce..2729008` 的已提交 diff 口径内；如后续提交，属下一次 PR 的交付内容。
+
 ---
 
 ## 4. 核对要点与已知风险
 
-### 4.1 分段加总 ≠ 总体净变更（170 行差额）
+### 4.1 分段加总 ≠ 总体净变更（363 行差额）
 
 | 口径 | 文件计数 | 插入 | 删除 |
 |---|---|---|---|
-| 14 批分段加总 | 82 | 9904 | 1267 |
-| 总体净变更 | 55 | 9734 | 1097 |
-| 差额 | 27 | 170 | 170 |
+| 18 批分段加总 | 100 | 12178 | 1477 |
+| 总体净变更 | 62 | 11815 | 1114 |
+| 差额 | 38 | 363 | 363 |
 
-`src/modules/GuandanGame.tsx`、`src/styles/guandan-stage.css`、`src/engine/guandanAI.ts`、`vitest.config.ts` 等文件被多批反复修改，分段 diff 对同一文件的中间态重复计数；尤其 `CHANGELOG.md` 由 #16 新增、#21 / 本次续写两次改写，`m2-closeout-release-checklist.md` 在 #20 / #21 / #22 / #23 四次修改，重复计数更明显。**差额属正常，不是数据错误**；对外引用总体数字时应使用 9734+ / 1097-，回溯单批交付内容时使用 §2 的分批数字（首版口径 4689+ / 1007- 仅对应 `8d26cce..d0e225b`；第一次续写口径 8158+ / 1043- 仅对应 `8d26cce..3ab2e80`）。
+`src/modules/GuandanGame.tsx`、`src/styles/guandan-stage.css`、`src/engine/guandanAI.ts`、`vitest.config.ts` 等文件被多批反复修改，分段 diff 对同一文件的中间态重复计数；尤其 `CHANGELOG.md` 由 #16 新增、#21 / #25 / 本次续写多次改写，`m2-closeout-release-checklist.md` 在 #20–#23 多次修改，重复计数更明显。**差额属正常，不是数据错误**；对外引用总体数字时应使用 **11815+ / 1114-**，回溯单批交付内容时使用 §2 的分批数字（首版 4689+ / 1007- 仅对应 `8d26cce..d0e225b`；第一次续写 8158+ / 1043- 仅对应 `8d26cce..3ab2e80`；第二次续写 9734+ / 1097- 仅对应 `8d26cce..f963d85`）。
 
 ### 4.2 `HANDOFF.md` 误入库与归档处置
 
@@ -479,7 +587,7 @@
 
 ### 4.3 基线为 grafted 浅克隆边界
 
-`8d26cce` 是 `origin/main` 的浅克隆 grafted 边界（PR #5 merge），其父历史在本地不可见。本清单覆盖的是 `8d26cce..f963d85` **本轮工作引入的全部改动**，不是仓库自诞生起的完整历史；不可用于追溯更早版本的变更，也不包含 §4.6 的运行期部署记录。
+`8d26cce` 是 `origin/main` 的浅克隆 grafted 边界（PR #5 merge），其父历史在本地不可见。本清单覆盖的是 `8d26cce..2729008` **本轮工作引入的全部改动**，不是仓库自诞生起的完整历史；不可用于追溯更早版本的变更，也不包含 §4.6 的运行期部署记录。
 
 ### 4.4 未入库的规划文档（5 项）
 
@@ -493,15 +601,17 @@
 
 ### 4.5 挂账事项（本轮未收口）
 
-| 归属 | 挂账内容 | 状态（截至 #24） |
+| 归属 | 挂账内容 | 状态（截至 #28） |
 |---|---|---|
-| M2 收口 · B1 | 人工 Playtest 签收与用户拍板留痕 | **已收口**：用户授权代签（S1/S6 判 ADEQUATE）、§4.4 豁免留痕归档（PR #22）、进 M3 拍板归档（PR #23） |
+| M2 收口 · B1 | 人工 Playtest 签收与用户拍板留痕 | **已收口**：用户授权代签（S1/S6 判 ADEQUATE，非原始逐项观察记录）、§4.4 豁免留痕归档（PR #22）、进 M3 拍板归档（PR #23） |
 | M2 收口 · B2 | A12/G7 严格双端快照 | **已收口**：L3 从 INCOMPLETE 到 PASS（PR #24，9 passed / 0 skipped）；残留边界：仅 server 通道、仅 3 回合、不含 P2P 与整局结算 |
 | M2 收口 · B3 | G8 四档梯度 | 仍挂账 |
 | M2 收口 · B4 | M1-4 / M1-5 补证 | 仍挂账 |
 | M2 收口 · B5 | C7④⑤ / A11 / 三端矩阵 / 弱网 | 仍挂账 |
-| M3 首批 · 真机 7 项 | iOS 主屏 `window.close` 行为、返回文案、Android standalone 返回键、iPadOS 双状态退出、StandaloneGuide 9s 收起与 dismiss 隔离、牌桌 🏠 刘海/窄屏遮挡、返回后 tab/皮肤按钮恢复 | 新挂账（PR #24），待真机验收 |
+| M3 首批 · 真机 7 项 | iOS 主屏 `window.close` 行为、返回文案、Android standalone 返回键、iPadOS 双状态退出、StandaloneGuide 9s 收起与 dismiss 隔离、牌桌 🏠 刘海/窄屏遮挡、返回后 tab/皮肤按钮恢复 | 新挂账（PR #24），PR #27 已给验收清单，仍待真机验收 |
+| M3 UX 15 项 · 未自动化 | U2 炸弹音效震动、U3 轮次/倒计时音效、U4 联机超时说明、U5 notice 定时清除、U8 房间号回车、M5 standalone 状态栏与 100dvh | 新挂账（PR #28，`m3-ux-polish-plan.md` §5.3），须手测 / 真机 |
 | M3 结构根治 | `global.css` 与 `guandan-stage.css` 双轨 `!important` 覆盖归一 | 仍挂账 |
+| 发布资产 · 第一批（未提交） | E-03 `_headers` 缓存头、E-05 `__CHESS_DEBUG` DEV 门控、E-06/E-07 文档口径统一 | 本批已落地（工作区未提交）；E-01 / E-02 / E-04 / E-08 / E-09+ 排后续批次，不改门控与审批门 |
 
 以上属 CONCERNS 级挂账，不影响本轮改动的合并，但需在后续里程碑排期，避免长期悬置。首版所列「Playtest / 组件层交互矩阵 / A12 双端 harness / coverage 阈值」已由 PR #17 入库，门控复核与发布清单草案由 PR #20 入库，B1 由 PR #22 / #23 收口，B2 由 PR #24 收口；**但门控判定仍为 CONCERNS、不得改判 PASS、不得对外宣称「M2 归一完成」，B1 代签与 B2 PASS 均不构成发布签字**（`m2-closeout-gate-review.md` §4.1 / `m2-closeout-release-checklist.md`）。
 
@@ -515,7 +625,10 @@
 | **首次实机手动发布 run** | `50492012455`：`event=workflow_dispatch`、`head_sha=3ab2e80a4f78165c134f7a5c7ee818cf0cb7447f`（即 `3ab2e80`）、`status=completed`、`conclusion=success`；`build` 26s（ID `155796486751`）、`deploy` 10s（ID `155796639836`）；`created_at=2026-12-19T13:16:51Z`（21:16:51 +0800）、`updated_at=13:17:42Z` | **本轮只读实跑** `gh run view 50492012455 --repo hiwebtop2026/chesskids-app` 与 `gh api repos/hiwebtop2026/chesskids-app/actions/runs/50492012455`；**未发起任何 workflow run** |
 | PWA 相对路径修复 | PR #19 `cf43b82`：GitHub Pages 项目站点部署于 `/chesskids-app/` 子路径，而 `public/manifest.webmanifest` 的 `start_url` / `scope` / `icons` 用绝对路径 `/`，iOS「添加到主屏幕」后解析到域名根而 404，图标亦 404；Vite `base='./'` 会重写 `index.html` 资源引用但原样复制 `public/` 内容，形成双轨错位。改用相对 `./` 后 `start_url` / `scope` 解析到 `/chesskids-app/` | 分支 commit 说明 + 本轮只读 `cat public/manifest.webmanifest` |
 | 线上复核 | 项目路径 `https://hiwebtop2026.github.io/chesskids-app/` **200**；线上 `manifest.webmanifest` 的 `start_url` / `scope` 为 `./`，4 个图标目标（`icons/icon-192.png`、`icons/icon-512.png`、`chess-icon.svg`）均 **200**；域名根 `https://hiwebtop2026.github.io/` 为 **404**（项目站点无根页面，属预期现象，也是修复前 iOS 主屏 404 的根因证据） | **本轮只读实跑** `curl` 探测；未做任何写操作 |
-| 口径边界 | 该次 run 是**部署审批门的实机验证 / 通道验证**，不是经用户发布签字的正式上线；门控仍 CONCERNS，发布签字仍须单独人工审批，go/no-go 仍为 **NO-GO**（见 `m2-closeout-release-checklist.md` §3 / §7） | `m2-closeout-release-checklist.md`；`m2-closeout-gate-review.md` §4.4 |
+| **用户发布签字（A/B 同签，仅覆盖 `ae0be1c`）** | `docs/restructure/qa/release-approval-statement.md`（PR #27 入库）：2026-12-23 01:08（+0800）晨晨签署 A 发布签字 + B 调试预览重新部署，明确「先执行 A 的部署」；第 2 条写明「以 HEAD `ae0be1c` 为主基线发布至 `https://hiwebtop2026.github.io/chesskids-app/`」，第 5 条写明「维持 `package.json` 1.0.0、不打 tag、不回填 CHANGELOG 版本条目」；第 1/3/4 条重申 CONCERNS / NO-GO、不宣称「M2 归一完成」「M3 完成」「三端已适配」、dispatch 不替代签字且不恢复 `on.push`。**签字范围仅限 `ae0be1c`，不外推至 `2729008` 或后续任何 HEAD** | PR #27 提交说明 + 本轮只读 `cat docs/restructure/qa/release-approval-statement.md` |
+| **第二次手动发布 run** | `51118897913`：`event=workflow_dispatch`、`head_branch=main`、`head_sha=ae0be1c4c0ef5cd5952b7eaff8e143339158c404`（即 `ae0be1c`，与上述签字主基线一致）、`status=completed`、`conclusion=success`；`created_at=2026-12-22T17:09:03Z`（2026-12-23 01:09:03 +0800）、`updated_at=17:10:10Z`（01:10:10 +0800）。线上 `index.html` 引用 `assets/index-BTk-39VE.js`；**线上仍返回 `cache-control: max-age=600`**（`public/_headers` 尚未部署，对应 E-03 缺陷与本次第一批优化） | **本轮只读实跑** `gh api repos/hiwebtop2026/chesskids-app/actions/runs/51118897913` 与 `curl`；**未发起任何 workflow run** |
+| 当前版本差 | 线上 / 调试预览均为 `ae0be1c` / `index-BTk-39VE.js`；本地 `main` 为 `2729008`（PR #28 M3 UX 15 项，集成轮产物 `index-BgYq9AK6.js`），**尚未部署且未经用户签字**；不得对 `2729008` 或其后续 HEAD 发起 `workflow_dispatch` 或宣称已上线 | 本轮只读 `git log` / `curl` / `release-approval-statement.md` 比对 |
+| 口径边界（首次 run） | 该次 run 是**部署审批门的实机验证 / 通道验证**，不是经用户发布签字的正式上线；门控仍 CONCERNS，发布签字仍须单独人工审批，go/no-go 仍为 **NO-GO**（见 `m2-closeout-release-checklist.md` §3 / §7） | `m2-closeout-release-checklist.md`；`m2-closeout-gate-review.md` §4.4 |
 
 > GitHub Actions 对该 run 的 annotations 提示 `actions/checkout@v4` / `actions/configure-pages@v5` / `actions/setup-node@v4` / `actions/upload-artifact@v4` / `actions/deploy-pages@v4` 仍指向 Node.js 20，被强制运行在 Node.js 24（弃用告警）。本轮只登记告警，**不据此改 workflow、不改 `package.json`、不判失败**（run 的 `conclusion=success`）。
 
@@ -531,9 +644,11 @@
 | M3 首批质量门（lint 0 / build 重跑 0 / 钩子泄漏 0 / Playwright 23 passed 0 skipped） | PR #24 提交说明与主理人独立复核、`docs/restructure/qa/m3-b2-parity-harness.md`、`m3-standalone-exit-ux-report.md` §11 | **未重跑**（引用主理人独立复核结论；本次续写未重新执行命令） |
 | 1200 局复采 102/102 → 0/0、C7 golden 8 例 / 186 局不变量 | PR #18 `ed8bd36` 提交说明、门控 §4.3 C-1 / §2.5 | **未重跑**（引用既有结论） |
 | 门控判定 CONCERNS、B1–B5 阻塞项 | `m2-closeout-gate-review.md` §4.1 / §4.2 | 引用，未改判 |
-| `git` 统计（55 文件 / 9734+ / 1097-、29 commit、216 blob、各分批数字、name-status / numstat） | 本次续写**实际执行**的只读 `git diff` / `git log` / `git ls-tree` / `git rev-list` / `git tag -l` | **本轮实跑**（只读） |
-| PR #23 / #24 合并状态与本地 main 对齐 | 本次续写前主理人执行的 `gh api -X PUT .../merge` 与 `git merge --ff-only`，本轮只读 `git log` / `gh api` 复核 | **合并为主理人执行、状态核验为本轮实跑**（只读；合并非本文件汇编动作） |
-| 首次手动发布 run 与线上复核 | `gh run view` / `gh api` / `curl` 只读查询 | **本轮实跑**（只读；未调用 `gh workflow run`、未部署） |
+| M3 UX 15 项集成轮质量门（lint 0 / build 0 / Vitest 10 文件 126 passed / `m1-layout` 41 passed / `m2c-interaction` 9 passed / `m3-standalone-exit` 14 passed / `m2c-parity-harness` 9 passed / `m3-ux-polish.spec.ts` 13 passed） | PR #28 提交说明与主理人独立复核、`docs/restructure/qa/m3-ux-polish-plan.md` §5.3 | **未重跑**（引用 PR #28 集成轮既有结论） |
+| `git` 统计（62 文件 / 11815+ / 1114-、37 commit、223 blob、各分批数字、name-status / numstat） | 本次续写**实际执行**的只读 `git diff` / `git log` / `git ls-tree` / `git rev-list` / `git tag -l` | **本轮实跑**（只读） |
+| PR #23–#28 合并状态与本地 main = `2729008` = `origin/main` | `git log` / `git status -sb` 只读复核 | **本轮实跑**（只读；合并动作由主理人此前执行） |
+| 两次手动发布 run（`50492012455` / `51118897913`）与线上复核 | `gh run view` / `gh api` / `curl` 只读查询 | **本轮实跑**（只读；未调用 `gh workflow run`、未部署） |
+| 第一批优化自检：`npx vite build` EXIT=0、`dist/_headers` 已生成、`__CHESS_DEBUG` / `__GD_TEST_HOOKS__` / `getDebug` 扫描 **0 命中** | 本轮 `npx vite build` 与 `grep -rl` 实跑 | **本轮实跑**（构建自检；`npm run build` 因并行成员编辑 `src/store/gameStore.ts` 的 TS6133 报错未通过，该文件不在本批白名单，未改动） |
 
 | 验证项 | 命令 / 口径 | 结果 | 数值来源 / 本轮是否实跑 |
 |---|---|---|---|
@@ -545,13 +660,15 @@
 | Playwright · M3 首批合并跑 | `m3-standalone-exit.spec.ts` + `m2c-parity-harness.spec.ts --reporter=line` | ✅ **23 passed / 0 failed / 0 skipped** | 引用 PR #24 主理人独立复核；**未重跑** |
 | 生产产物钩子泄漏 | 逐模式计数 `__GD_TEST_HOOKS__` / `gdTestLcg` / `GD_TEST_HOOK_ENABLED` | ✅ 三者均 **0 文件** | 引用 PR #24 主理人独立复核；**未重跑** |
 | 1200 局 Playtest 复采 | PR #18 复采 | ✅ 非法动作 **102/102 → 0/0** | 引用 PR #18 提交说明 / 门控 §4.3 C-1；**未重跑** |
-| 总体净变更复核 | `git diff --stat 8d26cce f963d85` | ✅ 55 文件 / 9734+ / 1097-，与 §1 一致 | **本轮实跑**（只读 `git`） |
-| 分批复核 | 各 `merge^1..merge` 的 `--stat` / `--name-status` | ✅ 14 批数字与 §1.1 / §2 一致 | **本轮实跑**（只读 `git`） |
-| PR 合并状态复核 | `gh api repos/.../pulls/23` / `24` + `git log --oneline` | ✅ #23 / #24 均 `merged=true`、`state=closed`；本地 `main` = `f963d85` = `origin/main` | **本轮实跑**（只读查询；合并动作由主理人此前执行） |
-| 首次手动发布 run | `gh run view 50492012455` / `gh api repos/hiwebtop2026/chesskids-app/actions/runs/50492012455` | ✅ `event=workflow_dispatch`、`head_sha=3ab2e80`、`conclusion=success` | **本轮实跑**（只读查询；未发起 run） |
-| 线上复核 | `curl` 项目路径 / manifest / 图标 / 域名根 | ✅ 200 / `start_url`+`scope`=`./` / 图标 200 / 根 404 | **本轮实跑**（只读 `curl`） |
+| Playwright · M3 UX 15 项 | `tests/e2e/m3-ux-polish.spec.ts` + 集成轮四套 | ✅ `m3-ux-polish.spec.ts` **13 passed / 0 failed / 0 skipped**；`m1-layout` 41 / `m2c-interaction` 9 / `m3-standalone-exit` 14 / `m2c-parity-harness` 9 passed | 引用 PR #28 集成轮与主理人独立复核；**未重跑** |
+| 总体净变更复核 | `git diff --stat 8d26cce 2729008` | ✅ 62 文件 / 11815+ / 1114-，与 §1 一致 | **本轮实跑**（只读 `git`） |
+| 分批复核 | 各 `merge^1..merge` 的 `--stat` / `--name-status` | ✅ 18 批数字与 §1.1 / §2 一致 | **本轮实跑**（只读 `git`） |
+| PR #25–#28 合并状态复核 | `git log --oneline` / `git status -sb` | ✅ #25–#28 均已合入；本地 `main` = `2729008` = `origin/main` | **本轮实跑**（只读；合并动作由主理人此前执行） |
+| 两次手动发布 run | `gh run view 50492012455` / `gh api .../actions/runs/51118897913` | ✅ `50492012455` `head_sha=3ab2e80`、`51118897913` `head_sha=ae0be1c`，均 `event=workflow_dispatch`、`conclusion=success` | **本轮实跑**（只读查询；未发起 run） |
+| 线上复核 | `curl` 项目路径 / manifest / 图标 / 域名根 / index hash / 缓存头 | ✅ 200 / `start_url`+`scope`=`./` / 图标 200 / 根 404 / `index-BTk-39VE.js` / `cache-control: max-age=600` | **本轮实跑**（只读 `curl`） |
+| 第一批优化自检（E-03 / E-05） | `npx vite build` + `grep -rl '__CHESS_DEBUG\|__GD_TEST_HOOKS__\|getDebug' dist/` + `cat dist/_headers` | ✅ `vite build` EXIT=0；三标识 **0 命中**；`dist/_headers` 已生成；`npm run build` 全量因并行编辑 `src/store/gameStore.ts` 的 TS6133 失败（白名单外，未改） | **本轮实跑**（构建自检；不代表合入后最终质量门） |
 
-> **口径说明**：前 8 行（lint / build / Vitest / coverage / Playwright 历史 / Playwright M3 / 钩子泄漏 / Playtest）均为**引用既有结论或主理人独立复核结论**；CHANGELOG 首版汇编与本次续写过程均**未重跑**这些命令。末 5 行是本次续写实际执行的只读核验。不得以本表冒充质量门复跑，也不得把首次手动发布 run 当作质量门或发布签字证据（见 §5.1）。
+> **口径说明**：前 9 行（lint / build / Vitest / coverage / Playwright 历史 / Playwright M3 / 钩子泄漏 / Playtest / Playwright M3 UX 15 项）均为**引用既有结论或主理人独立复核结论**；CHANGELOG 首版汇编与本次续写过程均**未重跑**这些命令。末 6 行是本次续写实际执行的只读核验与第一批构建自检。不得以本表冒充质量门复跑，也不得把两次手动发布 run 或 `ae0be1c` 的用户签字当作 `2729008` 的发布授权（见 §5.1）。
 >
 > Vitest 10 文件的口径由 `vitest.config.ts` 锁定（coverage 分母为掼蛋引擎 5 文件，见门控 §5 R6）；`m1-layout.spec.ts` 与 `tests/e2e/` 下用例交由 Playwright 运行，不由 Vitest 收集。引用 coverage 时须注明分母。
 
@@ -559,14 +676,14 @@
 
 | 项 | 判定 |
 |---|---|
-| 本变更日志续写（#21–#24）交付 | **GO**（数据已与只读 `git` / `gh` / `curl` 核验一致，无 Blocker）；仅为**文档交付 GO**，不代表发布放行 |
-| 部署审批门 | **已落地**（PR #19）：唯一受控通道 `workflow_dispatch`，首次手动发布 run `50492012455` success；**但 dispatch 不替代发布签字**。PR #21–#24 合并未触发任何自动部署，审批门持续生效 |
+| 本变更日志续写（#25–#28）交付 | **GO**（数据已与只读 `git` / `gh` / `curl` 核验一致，无 Blocker）；仅为**文档交付 GO**，不代表发布放行 |
+| 部署审批门 | **已落地**（PR #19）：唯一受控通道 `workflow_dispatch`，两次手动发布 run `50492012455`（`3ab2e80`）与 `51118897913`（`ae0be1c`）均 success；**但 dispatch 不替代发布签字**。PR #21–#28 合并未触发任何自动部署，审批门持续生效 |
 | 上线 / 热修 / 回滚等高影响动作 | **未经用户单独审批不得执行**；本文档不构成任何上线授权或发布签字 |
 | M2 门控 | 仍为 **CONCERNS**（`m2-closeout-gate-review.md` §4.1）；B1 代签、§4.4 豁免留痕、进 M3 拍板、B2 L3 PASS 均**只解除各自阻塞，不改判门控**；发布清单 go/no-go 仍为 **NO-GO**；不得对外宣称「M2 归一完成」 |
-| M3 首批（PR #24） | **代码已合入 main**；L3 双端 harness PASS、退出 UX 14/14 通过；但真机 7 项待验、B2 仅 server 通道 / 仅 3 回合、CSS 双轨未根治；**不宣称 M3 完成** |
-| 发布签字 | **独立门，仍待用户显式书面审批**（文字 + 日期 + 署名）；任何 `workflow_dispatch` 前必须完成；本文档、B1 代签、豁免留痕、进 M3、质量门全绿均不构成发布签字 |
-| 遗留 CONCERNS | §4.5 挂账（B3 / B4 / B5 / M3 真机 7 项 / CSS 双轨）与门控 §4.2，按门控 §6 的 P0/P1/P2 排期，不擅自改判 |
+| M3 首批（PR #24）与 M3 UX 15 项（PR #28） | **代码已合入 main**；L3 双端 harness PASS、退出 UX 14/14 通过、`m3-ux-polish.spec.ts` 13/13；但真机 7 项与 U2/U3/U4/U5/U8/M5 手测项待验、B2 仅 server 通道 / 仅 3 回合、CSS 双轨未根治；**不宣称 M3 完成，不宣称「三端已适配」** |
+| 发布签字 | **独立门**；2026-12-23 晨晨签字（`release-approval-statement.md`）**仅覆盖 `ae0be1c` 主基线**，已由 run `51118897913` 执行；**不外推至 `2729008` 或后续 HEAD**。对后续 HEAD 的任何 `workflow_dispatch` 前必须取得新的用户显式书面审批（文字 + 日期 + 署名）；B1 代签、豁免留痕、进 M3、质量门全绿、前次签字均不构成后续发布签字 |
+| 遗留 CONCERNS | §4.5 挂账（B3 / B4 / B5 / M3 真机 7 项 / M3 UX 手测项 / CSS 双轨）与门控 §4.2，按门控 §6 的 P0/P1/P2 排期，不擅自改判 |
 
 ---
 
-*汇编与续写：路远行 · 游戏发布与运营管理师 · 游戏开发工作室。数据来源为远端 `main` 只读核验（`8d26cce..f963d85`）、各 PR 提交说明、`gh` / `gh run` 只读查询与 `curl` 线上复核；质量门数值均为引用既有结论或主理人独立复核、本轮未重跑。本次续写前主理人已按用户拍板完成 PR #23 / #24 合并与本地 `main` fast-forward（合并动作非本文件汇编）；本次续写仅修改本文件。未执行任何部署 / 发布工具调用，未定版或打 tag。*
+*汇编与续写：路远行 · 游戏发布与运营管理师 · 游戏开发工作室。数据来源为远端 `main` 只读核验（`8d26cce..2729008`）、各 PR 提交说明、`gh` / `gh run` 只读查询与 `curl` 线上复核；质量门数值均为引用既有结论或主理人独立复核、本轮未重跑；第一批优化仅做 `npx vite build` 与生产产物钩子自检。主理人已按用户拍板完成 PR #23–#28 合并（合并动作非本文件汇编）；本批工作区改动尚未提交。未执行任何部署 / 发布工具调用，未改 `deploy.yml`、未定版或打 tag、未改门控判定。*

@@ -140,9 +140,9 @@
 | G7 | 单机/联机**同局面 UI 级**一致性、双端状态快照逐字段 diff（A12） | **双端 harness** | 需联机房间 harness + 确定性牌堆注入（`gdNewGame` 第 6 参 `rng` 已支持）+ 组件暴露测试钩子 | **M3 前立项**，本轮以 C6 引擎层等价作前置护栏，不宣称闭环 |
 | G8 | 四档 AI 两两对战胜率梯度、easy 会犯孩子可识别的错（GDD §⑧ 验收标准） | Playtest / 长时对局 | 结构化 Playtest 报告 + 长时 AI 观察 | 属 M2 收口 Playtest 签收挂账，非本轮门控项 |
 | G9 | Playwright 连跑 3 轮 flaky 稳定性 | CI / 多轮实跑 | M2B 已 2 轮 EXIT=0，尚差 1 轮 | CI 前补，不并入本轮 |
-| G10 | `vitest` 未配 coverage provider / 阈值（引擎层 80% 目标） | 配置 | 需 `@vitest/coverage-v8` + `vitest.config.ts` 改动 | 属新授权，长期挂账 |
+| G10 | `vitest` coverage provider / 阈值（引擎层 80% 目标，**事实更新：已闭环**） | 配置 | `vitest.config.ts:21-36` 已配 `@vitest/coverage-v8` + 四维 80% 阈值，实测 94.26 / 94.02 / 93.24 / 94.26（见 `m2-closeout-gate-review.md` §4.3 C-5） | 原「属新授权，长期挂账」已闭环；分母仍限掼蛋引擎 5 文件 |
 
-**配置约束（重要，须报主理人）**：`vitest.config.ts` 的 `include` 是 `tests/guandan/*.spec.ts`，`exclude` 只排除了 `m1-layout.spec.ts`。因此**新增的 Playwright spec 绝不可放在 `tests/guandan/` 下**（会被 Vitest 误收集并报 `You have two different versions of @playwright/test`）；应放到 `tests/e2e/` 等目录，或先经授权追加排除项。本轮 QA 不改配置，只在 §4 中给出目录建议。
+**配置约束（事实更新）**：`vitest.config.ts` 的 `include` 是 `tests/guandan/*.spec.ts`，`exclude` 为 `m1-layout.spec.ts` / `**/._*` / `**/node_modules/**` / `**/dist/**`；`playwright.config.ts` 已落地，`testMatch` 收 `**/e2e/*.spec.ts` 与 `**/guandan/m1-layout.spec.ts`，`retries: 0`、`workers: 1`。新增 Playwright spec 仍应放 `tests/e2e/`（若放 `tests/guandan/` 须同步更新两处配置），否则会被 Vitest 误收集并报 `You have two different versions of @playwright/test`。
 
 ---
 

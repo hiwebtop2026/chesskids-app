@@ -5,6 +5,7 @@
  * - 与外部页面布局完全解耦（position: fixed），对局中可拖动窗口同时查看其他内容
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { exitFullscreen } from '../utils/fullscreen';
 
 interface BoardFloatingWindowProps {
   /** 窗口标题（显示在标题栏） */
@@ -30,6 +31,9 @@ export const BoardFloatingWindow: React.FC<BoardFloatingWindowProps> = ({
     origX: number;
     origY: number;
   }>({ active: false, startX: 0, startY: 0, origX: 0, origY: 0 });
+  /** B-08：fallback 拖拽监听与全屏 guard 定时器的卸载兜底清理 */
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const fsGuardRef = useRef<number | null>(null);
 
   /** 初始位置：视口居中（不能用 CSS transform 居中，会与拖拽 left/top 冲突） */
   useEffect(() => {
@@ -93,7 +97,10 @@ export const BoardFloatingWindow: React.FC<BoardFloatingWindowProps> = ({
           window.removeEventListener('pointermove', onWinMove);
           window.removeEventListener('pointerup', cleanup);
           window.removeEventListener('pointercancel', cleanup);
+          if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
         };
+        dragCleanupRef.current?.();
+        dragCleanupRef.current = cleanup;
         window.addEventListener('pointermove', onWinMove);
         window.addEventListener('pointerup', cleanup);
         window.addEventListener('pointercancel', cleanup);
@@ -110,28 +117,45 @@ export const BoardFloatingWindow: React.FC<BoardFloatingWindowProps> = ({
   const toggleFullscreen = useCallback(() => {
     const el = winRef.current;
     if (!el) return;
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
+    const doc = document as any;
+    const hasFs = !!document.fullscreenElement || !!doc.webkitFullscreenElement;
+    if (hasFs) {
+      try { exitFullscreen(); } catch { /* 忽略 */ }
+      setIsMaximized(false);
       return;
     }
     if (isMaximized) {
       setIsMaximized(false);
       return;
     }
+    const request = el.requestFullscreen || doc.webkitRequestFullscreen;
+    if (typeof request !== 'function') {
+      setIsMaximized(true);
+      return;
+    }
     let p: Promise<void> | undefined;
     try {
-      p = el.requestFullscreen();
+      p = request.call(el);
     } catch {
       setIsMaximized(true);
       return;
     }
+    if (fsGuardRef.current !== null) window.clearTimeout(fsGuardRef.current);
     if (p && typeof p.catch === 'function') {
       // 部分浏览器/WebView 下 fullscreen promise 可能永不 settle：加超时保护降级
       const guard = window.setTimeout(() => {
-        if (!document.fullscreenElement) setIsMaximized(true);
+        fsGuardRef.current = null;
+        if (!document.fullscreenElement && !(document as any).webkitFullscreenElement) {
+          setIsMaximized(true);
+        }
       }, 500);
-      p.then(() => window.clearTimeout(guard)).catch(() => {
+      fsGuardRef.current = guard;
+      const clearGuard = () => {
+        if (fsGuardRef.current === guard) fsGuardRef.current = null;
         window.clearTimeout(guard);
+      };
+      p.then(clearGuard).catch(() => {
+        clearGuard();
         setIsMaximized(true);
       });
     } else {
@@ -140,9 +164,26 @@ export const BoardFloatingWindow: React.FC<BoardFloatingWindowProps> = ({
   }, [isMaximized]);
 
   useEffect(() => {
-    const onFsChange = () => setIsFullscreen(!!document.fullscreenElement);
+    const onFsChange = () => {
+      const doc = document as any;
+      setIsFullscreen(!!document.fullscreenElement || !!doc.webkitFullscreenElement);
+    };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
+  }, []);
+
+  // B-08：卸载时兜底清理拖拽监听与全屏 guard 定时器
+  useEffect(() => () => {
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = null;
+    if (fsGuardRef.current !== null) {
+      window.clearTimeout(fsGuardRef.current);
+      fsGuardRef.current = null;
+    }
   }, []);
 
   const showMax = isFullscreen || isMaximized;
