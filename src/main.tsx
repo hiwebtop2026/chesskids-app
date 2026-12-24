@@ -5,6 +5,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { startVersionWatcher } from './utils/versionCheck';
 import './styles/global.css';
 import './styles/standalone-guide.css';
 // 掼蛋舞台样式改为按需加载：由 GuandanGame / GuandanOnlineGame 各自 import，
@@ -69,6 +70,10 @@ function setupGlobalErrorHandlers() {
 }
 
 setupGlobalErrorHandlers();
+
+// Web 生产构建：定时探测 version.json，发现已打开页面落后于最新部署时提示刷新，
+// 避免旧页面继续使用旧规则（DEV 与本地文件/桌面壳不启用）。
+if (import.meta.env.PROD) startVersionWatcher();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

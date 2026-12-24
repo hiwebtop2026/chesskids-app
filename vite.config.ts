@@ -1,6 +1,29 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import { writeFileSync, mkdirSync } from 'node:fs';
+
+// 构建标识：每次生产构建生成一个唯一 id，写入 dist/version.json 并注入前端常量；
+// 已打开页面定时拉取 version.json，发现部署了新构建即可提示用户刷新（解决 GitHub Pages
+// index.html 缓存 max-age=600 导致旧页面继续跑旧规则的问题）。
+const BUILD_ID = Date.now().toString(36);
+
+const versionManifestPlugin = () => ({
+  name: 'version-manifest',
+  apply: 'build' as const,
+  writeBundle(options: { dir?: string }) {
+    const outDir = options.dir || path.resolve(__dirname, isDesktopTarget ? 'dist-desktop' : 'dist');
+    try {
+      mkdirSync(outDir, { recursive: true });
+      writeFileSync(
+        path.join(outDir, 'version.json'),
+        JSON.stringify({ id: BUILD_ID, builtAt: new Date().toISOString() }) + '\n',
+      );
+    } catch {
+      // version.json 仅用于更新提示，写入失败不影响构建产物
+    }
+  },
+});
 
 // Vite plugin: 将 three 等大体积库映射到 CDN URL，减少打包体积
 // peerjs 由 src/utils/peerjsLoader.ts 统一管理（多 CDN 回退 + 智能重试）
@@ -33,7 +56,12 @@ const desktopOfflineHtmlPlugin = () => ({
 
 export default defineConfig({
   base: './',
-  plugins: isDesktopTarget ? [react(), desktopOfflineHtmlPlugin()] : [react(), cdnPlugin()],
+  define: {
+    __APP_BUILD_ID__: JSON.stringify(BUILD_ID),
+  },
+  plugins: isDesktopTarget
+    ? [react(), desktopOfflineHtmlPlugin(), versionManifestPlugin()]
+    : [react(), cdnPlugin(), versionManifestPlugin()],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
