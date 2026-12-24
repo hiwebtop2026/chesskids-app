@@ -38,7 +38,7 @@ export interface GDGameState {
   playerNames: string[];
   /** 打 A 连续未过局数（连续 3 把不过退回 2 重新打） */
   aStrikes: number;
-  /** 双下进贡计划（结算时设置，下一局发牌后自动进贡/还贡） */
+  /** 进贡计划（结算时设置：每局末游→头游；双下时另加三游→二游，下一局发牌后自动进贡/还贡/抗贡） */
   tributePlan: { from: number; to: number }[] | null;
   /** 进贡/还贡提示（新一局开始时展示一次） */
   gongMessage: string;
@@ -136,14 +136,18 @@ export function gdApplyTurn(prev: GDGameState, player: number, play: GCard[] | n
           order.push(ranked[1], ranked[0]); // 少者=三游(order[2])、多者=末游(order[3])
         }
         const myTeamWon = teamOf(order[0]) === 0;
+        // 进贡计划（标准掼蛋）：每局末游向头游进贡最大牌；双下时三游另向二游进贡最大牌
+        const doubleDown = teamOf(order[1]) === teamOf(order[0]);
+        const tributePlan: { from: number; to: number }[] = doubleDown
+          ? [{ from: order[3], to: order[0] }, { from: order[2], to: order[1] }]
+          : [{ from: order[3], to: order[0] }];
         let up: number; let txt: string;
-        let tributePlan: { from: number; to: number }[] | null = null;
         if (myTeamWon) {
-          if (teamOf(order[1]) === 0) { up = 3; txt = '双下！升 3 级'; tributePlan = [{ from: order[3], to: order[0] }, { from: order[2], to: order[1] }]; }
+          if (teamOf(order[1]) === 0) { up = 3; txt = '双下！升 3 级'; }
           else if (teamOf(order[2]) === 0) { up = 2; txt = '升 2 级'; }
           else { up = 1; txt = '升 1 级'; }
         } else {
-          if (teamOf(order[1]) === 1) { up = 3; txt = '对手方双下，升 3 级'; tributePlan = [{ from: order[3], to: order[0] }, { from: order[2], to: order[1] }]; }
+          if (teamOf(order[1]) === 1) { up = 3; txt = '对手方双下，升 3 级'; }
           else if (teamOf(order[2]) === 1) { up = 2; txt = '对手方升 2 级'; }
           else { up = 1; txt = '对手方升 1 级'; }
         }
@@ -215,6 +219,27 @@ export function gdApplyTurn(prev: GDGameState, player: number, play: GCard[] | n
   return { ...st, hands, roundPass, roundPlays, current: nextSeat };
 }
 
+/** 下一局进贡预告文案（结算面板展示用；实际进贡/抗贡结果在下一局发牌后由 gongMessage 给出） */
+export function gdTributePreview(
+  tributePlan: { from: number; to: number }[] | null | undefined,
+  names: string[],
+): string {
+  if (!tributePlan || tributePlan.length === 0) return '';
+  const nameOf = (s: number) => names[s] || SEAT_NAMES[s];
+  if (tributePlan.length >= 2) {
+    const pairs = tributePlan.map((t) => `${nameOf(t.from)} → ${nameOf(t.to)}`).join('、');
+    return `📮 下一局进贡：${pairs} 各进贡一张最大牌（红桃级牌除外）；受贡方各还贡一张 ≤10 的牌，两路进贡方合计持两张大王可抗贡。`;
+  }
+  const t = tributePlan[0];
+  return `📮 下一局进贡：${nameOf(t.from)} 向 ${nameOf(t.to)} 进贡一张最大牌（红桃级牌除外），${nameOf(t.to)} 还贡一张 ≤10 的牌；进贡方持两张大王可抗贡。`;
+}
+
+/** 牌面文案：大小王不带点数，避免 rankName(0) 生成「0小王 / 0大王」 */
+function cardText(c: GCard): string {
+  if (c.k !== undefined) return c.k === 1 ? '大王' : '小王';
+  return `${rankName(c.r)}${SUIT_SYMBOL[c.s] ?? ''}`;
+}
+
 export function gdNewGame(
   level: number,
   names: string[],
@@ -226,48 +251,69 @@ export function gdNewGame(
   const deck = shuffle(buildDeck(), rng);
   const hands: GCard[][] = [[], [], [], []];
   deck.forEach((c, i) => hands[i % 4].push(c));
-  // 双下进贡/还贡：末游/三游进贡给头游/二游最大牌，头游/二游还一张 ≤10 的牌
-  // 职业规则抗贡：进贡方持有红桃级牌（变牌）或两张大王 → 抗贡（免进贡也不收还贡），抗贡后仍由上盘头游先出
+  // 进贡/还贡（标准掼蛋）：
+  // - 每局末游向头游进贡一张手中最大的牌（红桃级牌/逢人配除外）；双下时三游另向二游进贡最大牌
+  // - 受贡方还一张 ≤10 的牌（不含王与红桃级牌）；若受贡方全手牌均 >10，则还手中最小的非变牌
+  // - 抗贡：进贡方合计持有两张大王（单贡=末游一人；双下=下游两家合计）→ 免进贡、不还贡
+  // - 先手：首局/无进贡用调用方传入的 firstSeat；抗贡由上盘头游先出；
+  //   单贡由进贡者（末游）先出；双贡由进贡牌点数大者先出，同点由向头游进贡者先出
   let gong = '';
-  let antiSeat: number | undefined;
+  let leadSeat = firstSeat;
   if (tributePlan && tributePlan.length > 0) {
-    for (const t of tributePlan) {
-      const from = hands[t.from];
-      const to = hands[t.to];
-      if (from.length === 0 || to.length === 0) continue;
-      const hasWild = from.some((c) => isWild(c, level));
-      const hasTwoBigJokers = from.filter((c) => c.k === 1).length >= 2;
-      if (hasWild || hasTwoBigJokers) {
-        gong += `${names[t.from] || SEAT_NAMES[t.from]} ${hasTwoBigJokers ? '持有两张大王' : '持有红桃级牌'}，抗贡！；`;
-        if (antiSeat === undefined) antiSeat = t.from;
-        continue;
-      }
-      let maxIdx = 0;
-      for (let i = 1; i < from.length; i++) {
-        if (cardVal(from[i], level) > cardVal(from[maxIdx], level)) maxIdx = i;
-      }
-      const given = from.splice(maxIdx, 1)[0];
-      let backIdx = -1;
-      for (let i = 0; i < to.length; i++) {
-        const c = to[i];
-        if (c.k === undefined && cardVal(c, level) <= 10 && !isWild(c, level)) {
-          if (backIdx < 0 || cardVal(c, level) < cardVal(to[backIdx], level)) backIdx = i;
+    const payers = [...new Set(tributePlan.map((t) => t.from))];
+    const bigJokerCount = payers.reduce((n, s) => n + hands[s].filter((c) => c.k === 1).length, 0);
+    if (bigJokerCount >= 2) {
+      // 抗贡后由上盘头游（tributePlan[0].to）先出
+      leadSeat = tributePlan[0].to;
+      const payerNames = payers.map((s) => names[s] || SEAT_NAMES[s]).join('、');
+      gong = `🔄 ${payerNames} ${payers.length > 1 ? '共' : ''}持有两张大王，抗贡！；`;
+    } else {
+      let bestFrom = tributePlan[0].from;
+      let bestVal = -1;
+      for (const t of tributePlan) {
+        const from = hands[t.from];
+        const to = hands[t.to];
+        if (from.length === 0 || to.length === 0) continue;
+        let maxIdx = -1;
+        for (let i = 0; i < from.length; i++) {
+          if (isWild(from[i], level)) continue; // 红桃级牌不进贡
+          if (maxIdx < 0 || cardVal(from[i], level) > cardVal(from[maxIdx], level)) maxIdx = i;
+        }
+        if (maxIdx < 0) continue;
+        const given = from.splice(maxIdx, 1)[0];
+        // 双贡先手：进贡牌点数大者先出；同点保留先出现的向头游进贡者（tributePlan[0]）
+        const givenVal = cardVal(given, level);
+        if (givenVal > bestVal) { bestVal = givenVal; bestFrom = t.from; }
+        let backIdx = -1;
+        for (let i = 0; i < to.length; i++) {
+          const c = to[i];
+          if (c.k === undefined && cardVal(c, level) <= 10 && !isWild(c, level)) {
+            if (backIdx < 0 || cardVal(c, level) < cardVal(to[backIdx], level)) backIdx = i;
+          }
+        }
+        // 兜底：全手牌均 >10（或仅剩变牌）时还最小非变牌，保证双方手牌仍为 27 张
+        if (backIdx < 0) {
+          for (let i = 0; i < to.length; i++) {
+            if (isWild(to[i], level)) continue;
+            if (backIdx < 0 || cardVal(to[i], level) < cardVal(to[backIdx], level)) backIdx = i;
+          }
+        }
+        if (backIdx >= 0) {
+          const back = to.splice(backIdx, 1)[0];
+          to.push(given);
+          from.push(back);
+          gong += `${names[t.from] || SEAT_NAMES[t.from]} 进贡 ${cardText(given)}，${names[t.to] || SEAT_NAMES[t.to]} 还贡 ${cardText(back)}；`;
+        } else {
+          to.push(given);
+          gong += `${names[t.from] || SEAT_NAMES[t.from]} 进贡 ${cardText(given)}；`;
         }
       }
-      if (backIdx >= 0) {
-        const back = to.splice(backIdx, 1)[0];
-        to.push(given);
-        from.push(back);
-        gong += `${names[t.from] || SEAT_NAMES[t.from]} 进贡 ${rankName(given.r)}${given.k === undefined ? SUIT_SYMBOL[given.s] : (given.k === 1 ? '大王' : '小王')}，${names[t.to] || SEAT_NAMES[t.to]} 还贡 ${rankName(back.r)}${SUIT_SYMBOL[back.s]}；`;
-      } else {
-        to.push(given);
-        gong += `${names[t.from] || SEAT_NAMES[t.from]} 进贡 ${rankName(given.r)}${given.k === undefined ? SUIT_SYMBOL[given.s] : (given.k === 1 ? '大王' : '小王')}；`;
-      }
+      gong = `🔄 ${gong}`;
+      // 未抗贡：由进贡方先出（单贡=末游；双贡=进贡牌点数大者，同点取 tributePlan[0].from）
+      if (bestVal >= 0) leadSeat = bestFrom;
     }
-    gong = `🔄 ${gong}`;
   }
-  // 抗贡时继续由上盘头游（tributePlan[0].to）先出
-  const firstSeat2 = antiSeat !== undefined ? tributePlan![0].to : firstSeat;
+  const firstSeat2 = leadSeat;
   return {
     hands, level, current: firstSeat2, lastPlay: null, lastPlayBy: -1, turnStart: firstSeat2,
     finished: [], roundPass: [], roundPlays: [], roundEnded: false, roundId: 0, phase: 'playing', winnerTeam: null, resultText: '', playerNames: names,

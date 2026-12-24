@@ -34,7 +34,7 @@ import {
 // 四人状态机统一从共享引擎导入（客户端 / 服务端共用）
 import {
   type GDOnlineState,
-  validateGDState, gdApplyTurn, gdNewGame, teamOf, SEAT_NAMES,
+  validateGDState, gdApplyTurn, gdNewGame, teamOf, SEAT_NAMES, gdTributePreview,
 } from '../engine/guandan/room.ts';
 export * from '../engine/guandan/room.ts';
 
@@ -1998,7 +1998,7 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
               </div>
               <div className="gd-rules-sec">
                 <b>接风与进贡</b>
-                <p>一家出完牌且无人能压时，由其队友接风获得出牌权；双下时上游向头游进贡最大牌（红桃级牌不进贡），头游还贡。</p>
+                <p>一家出完牌且无人能压时，由其队友接风获得出牌权；每局末游向头游进贡最大牌（红桃级牌不进贡），双下时三游另向二游进贡；受贡方还一张 ≤10 的牌，下游合计持有两张大王可抗贡。进贡后由进贡者先出（双下由进贡大牌者先出），抗贡则由头游先出。</p>
               </div>
               <div className="gd-rules-sec">
                 <b>打 A 与胜负</b>
@@ -2026,6 +2026,7 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
               seatNames={[0, 1, 2, 3].map((s) => seatLabel(s))}
               onNext={role === 'host' ? nextRound : undefined}
               nextLabel="开始下一局"
+              tributePreview={gdTributePreview(game.tributePlan, [0, 1, 2, 3].map((s) => seatLabel(s)))}
               hint={role !== 'host' ? '房主将开启下一局…' : undefined}
             />
           </div>

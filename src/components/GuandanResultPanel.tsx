@@ -40,13 +40,15 @@ interface Props {
   nextLabel?: string;
   /** 无「下一局」按钮时的提示（联机房主才可开下一局） */
   hint?: string;
+  /** 下一局进贡预告（由 gdTributePreview 生成） */
+  tributePreview?: string;
 }
 
 const RANK_TITLES = ['🏆 头游', '二游', '三游', '末游'];
 
 export function GuandanResultPanel({
   resultText, level, levelBefore, win, order, moves, seatNames, profile,
-  onNext, nextDisabled, nextLabel = '开始下一局', hint,
+  onNext, nextDisabled, nextLabel = '开始下一局', hint, tributePreview,
 }: Props) {
   // 升级级数：打 A 时可能回落（负数），单独标注
   const delta = level - levelBefore;
@@ -65,6 +67,10 @@ export function GuandanResultPanel({
         {delta === 0 && win && levelBefore >= 14 && <span className="gd-up-badge">过 A · 获胜</span>}
         {delta === 0 && win && levelBefore < 14 && <span className="gd-up-badge">保级</span>}
       </div>
+
+      {tributePreview && (
+        <div className="gd-result-tribute">{tributePreview}</div>
+      )}
 
       {profile && (
         <div className="gd-result-stats">
