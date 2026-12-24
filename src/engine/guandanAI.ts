@@ -307,10 +307,9 @@ function aiLead(
       return combos[0].cards; // 出最大组合，一次脱手概率高
     }
     // 4. 有对子优先出最小对子（保留散牌更灵活）
-    // 王不成对：groupByR 把两张大王/小王分别归入 r=20/19 的组（length=2），
-    // 但 analyzePlay 的 PAIR 分支要求 every(c => c.k === undefined)，直接 slice(0,2)
-    // 会产出「双大王 / 双小王」这一不成牌型的非法首攻（Playtest 实采 85 例）。
-    // 与下文 support / 普通型的对子构造保持一致：排除王，允许变牌（变牌对合法）。
+    // 王不主动成对：同小王/同大王本就是合法对子（key=17/18），但保留王作单张或
+    // 冲王炸更有价值；与下文 support / 普通型的对子构造一致，排除王、允许变牌。
+    // 历史上这里曾因 analyzePlay 拒绝王对而产出非法首攻（Playtest 实采 85 例）。
     const sorted = [...hand].sort((a, b) => cardVal(a, level) - cardVal(b, level));
     const pairsNow: GCard[][] = [];
     for (const g of byRank.values()) {

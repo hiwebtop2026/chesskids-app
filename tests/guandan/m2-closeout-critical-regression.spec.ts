@@ -7,8 +7,11 @@
  *
  * 根因（精确代码行，修复见 src/engine/guandanAI.ts）：
  *  ① aiLead 冲刺分支（hand.length<=5）第 4 步用 groupByR 造对子时缺少 `c.k===undefined`
- *     守卫；groupByR 把两张大王/小王归到 r=20/19 且 length=2，而 core.analyzePlay 的
+ *     守卫；groupByR 把两张大王/小王归到 r=20/19 且 length=2，旧 core.analyzePlay 的
  *     PAIR 分支要求 `cards.every(c => c.k === undefined)` → 双王组合 analyzePlay=null。
+ *     【规则校准 2026-12】同小王/同大王本就是合法对子（对小王 17 > 对级牌 16，
+ *     对大王 18 > 对小王 17），故 core 已支持同王对；AI 侧仍保守地不主动拆王成对，
+ *     保留王作单张/王炸，使下方 G1/G4/G5 残局决策 golden 不变。
  *  ② core.bombCandidates 返回 { cards: g.slice(0,4), n: g.length, key, kind }，
  *     n 是「同点数整组张数」而 cards 只有 4 张；旧 decideBomb / aiFollow 用
  *     { type:'BOMB', size: b.n, key: b.key } 合成 PlayInfo 去 canBeat，
@@ -64,7 +67,7 @@ function assertLegalDecision(res: AIDecisionResult, ctx: AIDecisionContext): Pla
 }
 
 // ================================================================
-// 1. BUG-001：首攻不得把两张王当「对子」打出
+// 1. BUG-001：AI 首攻不主动拆王成对（同王对本身合法，但战略上保留王作单张/王炸）
 // ================================================================
 // i=23 seed=1023 firstSeat=3 step=119 seat=2 diff=medium：两大大王 + 红桃级牌(变牌)
 const LEAD_BIG_JOKERS: GCard[] = [c(107, 'J', 0, 1), c(79, 'H', 15), c(53, 'J', 0, 1)];
@@ -74,9 +77,11 @@ const LEAD_SMALL_JOKERS: GCard[] = [c(52, 'J', 0, 0), c(106, 'J', 0, 0), c(87, '
 const LEAD_MIXED_JOKERS: GCard[] = [c(107, 'J', 0, 1), c(53, 'J', 0, 1), c(106, 'J', 0, 0)];
 
 describe('BUG-001 双王残局：aiLead 冲刺分支的「对子」候选排除王', () => {
-  it('两张大王/两张小王/两张王均不成牌型（core.analyzePlay 独立复验）', () => {
-    expect(analyzePlay([LEAD_BIG_JOKERS[0], LEAD_BIG_JOKERS[2]], LEVEL)).toBeNull();
-    expect(analyzePlay([LEAD_SMALL_JOKERS[0], LEAD_SMALL_JOKERS[1]], LEVEL)).toBeNull();
+  it('同小王/同大王成对合法（17/18），大小王混搭不成对，四张王才是王炸', () => {
+    expect(analyzePlay([LEAD_BIG_JOKERS[0], LEAD_BIG_JOKERS[2]], LEVEL))
+      .toMatchObject({ type: 'PAIR', key: 18, size: 2 });
+    expect(analyzePlay([LEAD_SMALL_JOKERS[0], LEAD_SMALL_JOKERS[1]], LEVEL))
+      .toMatchObject({ type: 'PAIR', key: 17, size: 2 });
     expect(analyzePlay([LEAD_MIXED_JOKERS[1], LEAD_MIXED_JOKERS[2]], LEVEL)).toBeNull();
     // 四张王才是王炸；两张王不能当炸弹/王炸压
     expect(analyzePlay([c(1, 'J', 0, 0), c(2, 'J', 0, 0), c(3, 'J', 0, 1), c(4, 'J', 0, 1)], LEVEL))

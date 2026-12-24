@@ -25,7 +25,7 @@ export function GuandanRulesLearning() {
         <section className="gd-rules-card">
           <h3>🃏 牌型一览</h3>
           <ul className="gd-type-list">
-            <li><b>单张 / 对子 / 三张</b>——最基础牌型</li>
+            <li><b>单张 / 对子 / 三张</b>——最基础牌型；对小王 &gt; 对级牌，对大王 &gt; 对小王（大小王不可混搭成对）</li>
             <li><b>三带二</b>——三张同点数 + 两张任意</li>
             <li><b>顺子</b>——5 张或以上连续点数（如 3-4-5-6-7）</li>
             <li><b>连对</b>——3 对或以上连续对子</li>

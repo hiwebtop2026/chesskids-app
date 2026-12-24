@@ -305,10 +305,11 @@ export function groupHand(hand: GCard[], level: number, scheme: number = 0): Han
   const findPairs = () => {
     const ng = groupByR(avail().filter((c) => !isWild(c, level)));
     const ws = wildsOf(avail());
-    // 按牌力排序：级牌优先于普通牌（打 K 时 K 在 A 前）
+    // 按牌力排序：级牌优先于普通牌（打 K 时 K 在 A 前）；同王成对归入对子组
     for (const [k, arr] of [...ng.entries()].sort((a, b) => cardVal(b[1][0], level) - cardVal(a[1][0], level))) {
-      if (k < 19 && arr.length >= 2) {
-        take(arr.slice(0, 2), `对子 ${rankName(k)}`);
+      if (arr.length >= 2) {
+        const label = k === 19 ? '对小王' : k === 20 ? '对大王' : `对子 ${rankName(k)}`;
+        take(arr.slice(0, 2), label);
       } else if (k < 19 && arr.length === 1 && ws.length >= 1) {
         take([arr[0], ws[0]], `对子 ${rankName(k)}`);
         ws.shift();
@@ -378,11 +379,11 @@ export function analyzePlay(cards: GCard[], level: number): PlayInfo | null {
   const ranks = [...groups.keys()].sort((a, b) => a - b);
   const pureSame = n >= 2 && groups.size === 1;
 
-  // 对子：变牌可补
+  // 对子：变牌可补；同小王(17)/同大王(18)成对且大于级牌对(16)，变牌不可变王、大小王混搭不成对
   if (n === 2) {
     if (w === 2) return { type: 'PAIR', key: WILD_GROUP_KEY, size: 2, cards };
     if (w === 1 && normal.length === 1 && normal[0].k === undefined) return { type: 'PAIR', key: cardVal(normal[0], level), size: 2, cards };
-    if (w === 0 && pureSame && cards.every((c) => c.k === undefined)) return { type: 'PAIR', key: cardVal(cards[0], level), size: 2, cards };
+    if (w === 0 && pureSame) return { type: 'PAIR', key: cardVal(cards[0], level), size: 2, cards };
     return null;
   }
 
@@ -602,6 +603,18 @@ function rankGroupCandidates(groups: Map<number, GCard[]>, wilds: GCard[], size:
   return out;
 }
 
+/** 枚举同王对候选：两张小王(key=17) / 两张大王(key=18)；变牌不可变王、大小王混搭不成对 */
+function jokerPairCandidates(hand: GCard[]): GCard[][] {
+  const out: GCard[][] = [];
+  for (const k of [0, 1]) {
+    const g = hand.filter((c) => c.k === k);
+    for (let i = 0; i < g.length; i++) {
+      for (let j = i + 1; j < g.length; j++) out.push([g[i], g[j]]);
+    }
+  }
+  return out;
+}
+
 /** 枚举三带二组合：变牌可补三张/补对/两侧各补，且不共用普通牌或变牌 */
 function triplePairCandidates(groups: Map<number, GCard[]>, wilds: GCard[]): GCard[][] {
   const out: GCard[][] = [];
@@ -664,7 +677,9 @@ export function findSmallestBeat(hand: GCard[], prev: PlayInfo, level: number): 
   if (prev.type === 'PAIR' || prev.type === 'TRIPLE') {
     const size = prev.type === 'PAIR' ? 2 : 3;
     const { groups: normGroups, wilds } = normalRankGroups(hand, level);
-    return smallestLegalBeat(rankGroupCandidates(normGroups, wilds, size), prev, level);
+    const cands = rankGroupCandidates(normGroups, wilds, size);
+    if (prev.type === 'PAIR') cands.push(...jokerPairCandidates(hand));
+    return smallestLegalBeat(cands, prev, level);
   }
   if (prev.type === 'TRIPLE_PAIR') {
     const { groups: normGroups, wilds } = normalRankGroups(hand, level);
@@ -811,11 +826,13 @@ export function allBeats(hand: GCard[], prev: PlayInfo, level: number): GCard[][
     cands.sort((a, b) => cardVal(a, level) - cardVal(b, level));
     cands.forEach((c) => push([c]));
   } else if (prev.type === 'PAIR' || prev.type === 'TRIPLE') {
-    // 与 findSmallestBeat 同口径：普通牌 + 变牌补缺组合；按比较点数升序、按牌 id 去重
+    // 与 findSmallestBeat 同口径：普通牌 + 变牌补缺组合 + 同王对；按比较点数升序、按牌 id 去重
     const size = prev.type === 'PAIR' ? 2 : 3;
     const { groups: normGroups, wilds } = normalRankGroups(hand, level);
     const seen = new Set<string>();
-    rankGroupCandidates(normGroups, wilds, size)
+    const cands = rankGroupCandidates(normGroups, wilds, size);
+    if (prev.type === 'PAIR') cands.push(...jokerPairCandidates(hand));
+    cands
       .sort((a, b) => (analyzePlay(a, level)?.key ?? Infinity) - (analyzePlay(b, level)?.key ?? Infinity))
       .forEach((g) => {
         const k = comboKey(g);
