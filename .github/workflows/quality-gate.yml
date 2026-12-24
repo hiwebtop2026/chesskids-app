@@ -23,7 +23,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
@@ -40,6 +40,9 @@ jobs:
 
       - name: Coverage (80% threshold on Guandan engine)
         run: npm run test:coverage
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
 
       - name: E2E tests (Playwright)
         run: npm run test:e2e
