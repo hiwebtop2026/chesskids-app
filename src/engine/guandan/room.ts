@@ -71,6 +71,16 @@ export type GDOnlineState = GDGameState;
 // 纯函数状态机（房主侧）：applyTurn(state, player, playCards|null)
 // ================================================================
 // 找到下一个未出完（未 finished）的玩家：头游后跳过，避免轮到空手玩家
+/** 任一方两人均已出完（头游+二游、头游+三游或二游+三游）→ 本局名次已定，立即结算 */
+export function gdHasTeamFinished(finished: number[]): boolean {
+  for (let i = 0; i < finished.length; i++) {
+    for (let j = i + 1; j < finished.length; j++) {
+      if (teamOf(finished[i]) === teamOf(finished[j])) return true;
+    }
+  }
+  return false;
+}
+
 export function nextAliveSeat(from: number, finished: number[]): number {
   let s = ((from % 4) + 4) % 4;
   for (let i = 0; i < 4; i++) {
@@ -143,15 +153,21 @@ export function gdApplyTurn(prev: GDGameState, player: number, play: GCard[] | n
     hands[player] = hands[player].filter((c) => !play.some((p) => p.id === c.id));
     if (hands[player].length === 0) {
       finished.push(player);
-      // 双下判定：前两名同队（0↔2、1↔3）→ 对方必为 3、4 名，胜负已定，立即结算
-      const duo = finished.length >= 2 && ((finished[0] ^ 2) === finished[1]);
-      if (finished.length === 4 || duo) {
+      // 任一方两人出完即结算（含头游+二游双下/双上，以及头游+三游、二游+三游）；
+      // 对手不得在己方两人出完后再继续出牌。
+      const teamDone = gdHasTeamFinished(finished);
+      if (finished.length === 4 || teamDone) {
         const order = [...finished];
-        // 双下且对方未打完：按剩余手牌数推定 3、4 游（多者末游进贡、少者三游）
-        if (duo && finished.length < 4) {
+        if (finished.length < 4) {
           const opps = [0, 1, 2, 3].filter((s) => !finished.includes(s));
-          const ranked = [...opps].sort((a, b) => hands[b].length - hands[a].length);
-          order.push(ranked[1], ranked[0]); // 少者=三游(order[2])、多者=末游(order[3])
+          if (opps.length === 2) {
+            // 同队前两名出完：按剩余手牌数推定 3、4 游（多者末游进贡、少者三游）
+            const ranked = [...opps].sort((a, b) => hands[b].length - hands[a].length);
+            order.push(ranked[1], ranked[0]); // 少者=三游(order[2])、多者=末游(order[3])
+          } else if (opps.length === 1) {
+            // 仅剩一人未出完：直接为末游，无需再让其出牌
+            order.push(opps[0]);
+          }
         }
         const myTeamWon = teamOf(order[0]) === 0;
         // 进贡计划（标准掼蛋）：每局末游向头游进贡最大牌；双下时三游另向二游进贡最大牌

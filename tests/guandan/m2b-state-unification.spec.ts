@@ -30,7 +30,7 @@ import { describe, it, expect } from 'vitest';
 import {
   gdApplyTurn, gdNewGame, validateGDState, nextAliveSeat, gdTributePreview, gdCardText, gdTributeKey,
   gdTributeRoundKey, gdTributeGongText, gdCanReturnCard, gdReturnableCards, gdSetTributeReturn,
-  type GDGameState, type GDTributeInfo,
+  teamOf, type GDGameState, type GDTributeInfo,
 } from '../../src/engine/guandan/room.ts';
 import {
   analyzePlay, buildDeck, shuffle, cardVal, isWild, type GCard,
@@ -461,21 +461,17 @@ describe('gdApplyTurn 接风与轮次语义（room.ts:194-215）', () => {
     expect(st.roundPass).toEqual([]);
   });
 
-  it('头游且对家也已出完 → nextAliveSeat 兜底找下一位活人（接风不死循环）', () => {
-    // finish order [0,3,1]：lastPlayBy=1、partner=3 均已出完，且非 duo 早结算
-    const hands = [[c('S', 3)], [c('S', 4)], hand(2), [c('S', 7)]];
-    let st = gdApplyTurn(base(8, hands), 0, [hands[0][0]]);
-    st = gdApplyTurn(st, 3, [hands[3][0]]);
-    st = gdApplyTurn(st, 1, [hands[1][0]]);
+  it('头游后仅一人出完 → 接风由对家获得，且不会在双方未各出完两人前误结算', () => {
+    const hands = [[c('S', 3)], hand(2), hand(2), [c('S', 7), c('S', 8)]];
+    let st = gdApplyTurn(base(8, hands), 0, [hands[0][0]]); // 头游 seat 0
     expect(st.phase).toBe('playing');
-    expect(st.finished).toEqual([0, 3, 1]);
-    expect(st.lastPlayBy).toBe(1);
+    expect(st.finished).toEqual([0]);
+    expect(st.lastPlayBy).toBe(0);
 
-    st = gdApplyTurn(st, 2, null); // 唯一活人 pass 一次即满足 aliveNotBy.length=1
-    expect(st.roundEnded).toBe(true);
-    expect(st.current).toBe(2); // nextAliveSeat(2, [0,3,1]) = 2
-    expect(st.lastPlayBy).toBe(2);
-    expect(st.roundId).toBe(1);
+    st = gdApplyTurn(st, 3, [hands[3][0]]); // 对手 seat 3 跟牌（lastPlayBy=3，仍有 1 张未出完）
+    expect(st.phase).toBe('playing');
+    expect(st.finished).toEqual([0]);
+    expect(st.lastPlayBy).toBe(3);
   });
 
   it('roundEnded 后下一手出牌：roundPlays 仅含该手且 roundId 匹配、roundEnded 复位到 false', () => {
@@ -556,17 +552,20 @@ describe('最后一手进入结算块与结算态语义（room.ts:130-183）', (
       st = end;
     }
     expect(end.phase).toBe('over');
-    expect(end.finished).toEqual([0, 1, 2, 3]);
+    // 我方(0,2)头游+三游出完即结算，对手(3)不得再继续出牌
+    expect(end.finished).toEqual([0, 1, 2]);
     expect(end.level).toBe(12);
     expect(end.resultText).toBe('升 2 级');
     expect(end.current).toBe(0); // order[0]
     expect(end.lastPlay).toBeNull();
     expect(end.lastPlayBy).toBe(-1);
-    expect(end.roundPlays).toHaveLength(4); // 归一后保留（旧 commitTurn 清空）
+    expect(end.roundPlays).toHaveLength(3); // 归一后保留（旧 commitTurn 清空）
     expect(end.roundEnded).toBe(false);
     expect(end.roundId).toBe(0);
     expect(end.roundPass).toEqual([]);
     expect(end.winnerTeam).toBeNull();
+    // 结算后对手再尝试出牌必须被忽略，牌局不再推进
+    expect(gdApplyTurn(end, 3, end.hands[3].slice(0, 1))).toBe(end);
   });
 
   it('结算态显示层语义：roundPlays 仍匹配当前 roundId 会被渲染，但 lastPlayBy=-1 使 gd-latest 消失', () => {
@@ -577,7 +576,7 @@ describe('最后一手进入结算块与结算态语义（room.ts:130-183）', (
     // isLatest = game.lastPlayBy === pl.player && !game.roundEnded
     expect(visible.some((pl) => end.lastPlayBy === pl.player && !end.roundEnded)).toBe(false);
     // 最后一手确实还在出牌区（风险 4 观感差异的引擎侧根因）
-    expect(visible[visible.length - 1].player).toBe(3);
+    expect(visible[visible.length - 1].player).toBe(2);
   });
 
   it('文案归一 golden：对手方系措辞与不变项对照（待用户拍板的 6 处差异）', () => {
@@ -624,6 +623,49 @@ describe('最后一手进入结算块与结算态语义（room.ts:130-183）', (
     expect(end.aStrikes).toBe(0);
     expect(end.winnerTeam).toBe(0);
   });
+});
+
+// ================================================================
+// 4b. 任一方两人出完即终局（头游+二游 / 头游+三游 / 二游+三游）
+// ================================================================
+describe('任一方双人出完立即结算（对手不得继续出牌）', () => {
+  const cases: { name: string; order: number[]; result: string; level: number; tribute: { from: number; to: number }[] }[] = [
+    { name: '我方头游+二游（0,2）→ 双下升 3 级、两路进贡', order: [0, 2, 1, 3], result: '双下！升 3 级', level: 13, tribute: [{ from: 1, to: 0 }, { from: 3, to: 2 }] },
+    { name: '我方头游+三游（0,1,2）→ 升 2 级、末游(3)向头游(0)单贡', order: [0, 1, 2, 3], result: '升 2 级', level: 12, tribute: [{ from: 3, to: 0 }] },
+    { name: '我方头游+对手二游+对手三游（0,1,3）→ 升 1 级、末游(2)向头游(0)单贡', order: [0, 1, 3, 2], result: '升 1 级', level: 11, tribute: [{ from: 2, to: 0 }] },
+    { name: '对手头游+我方二游+我方三游（1,0,2）→ 对手方升 1 级、末游(3)向头游(1)单贡', order: [1, 0, 2, 3], result: '对手方升 1 级', level: 11, tribute: [{ from: 3, to: 1 }] },
+    { name: '对手头游+我方二游+对手三游（1,0,3）→ 对手方升 2 级、末游(2)向头游(1)单贡', order: [1, 0, 3, 2], result: '对手方升 2 级', level: 12, tribute: [{ from: 2, to: 1 }] },
+    { name: '对手头游+二游（1,3）→ 对手方双下升 3 级、两路进贡', order: [1, 3, 0, 2], result: '对手方双下，升 3 级', level: 13, tribute: [{ from: 0, to: 1 }, { from: 2, to: 3 }] },
+  ];
+  for (const tc of cases) {
+    it(tc.name, () => {
+      const st = oneCardState(10, 0, tc.order);
+      let cur = st;
+      let settledAt = -1;
+      for (let i = 0; i < 4; i++) {
+        const p = tc.order[i];
+        if (cur.phase !== 'playing') break;
+        cur = gdApplyTurn(cur, p, cur.hands[p].slice(0, 1));
+        if (cur.phase === 'over') settledAt = i + 1;
+      }
+      // 第二位同队玩家出完的瞬间即结算，轮不到后续玩家继续出牌
+      const teamPairIndex = tc.order.findIndex((s, i) => tc.order.slice(0, i + 1).some((t, j) => j < i && teamOf(t) === teamOf(s))) + 1;
+      expect(settledAt).toBe(teamPairIndex);
+      expect(cur.phase).toBe('over');
+      expect(cur.resultText).toBe(tc.result);
+      expect(cur.level).toBe(tc.level);
+      expect(cur.tributePlan).toEqual(tc.tribute);
+      expect(cur.lastPlay).toBeNull();
+      expect(cur.lastPlayBy).toBe(-1);
+      expect(cur.current).toBe(tc.order[0]);
+      // 结算后任何剩余玩家再出牌/过牌都被拒绝（状态引用不变）
+      const rest = [0, 1, 2, 3].filter((s) => !cur.finished.includes(s));
+      for (const p of rest) {
+        expect(gdApplyTurn(cur, p, cur.hands[p].slice(0, 1))).toBe(cur);
+        expect(gdApplyTurn(cur, p, null)).toBe(cur);
+      }
+    });
+  }
 });
 
 // ================================================================
