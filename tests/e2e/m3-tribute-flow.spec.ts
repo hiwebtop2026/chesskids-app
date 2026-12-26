@@ -266,3 +266,74 @@ test('截图名次（你头游/对手A二游/对手B三游/队友末游，打3�
   expect(box!.y).toBeGreaterThan(0);
   expect(box!.height).toBeGreaterThan(16);
 });
+
+test('还贡自由选择（单贡 seed 56）：候选仅 ≤10 非变牌，默认 2♠ 改选 10♦ 后弹层/提示条/手牌同步且门控仍有效', async ({ page }) => {
+  await openAiWithSeed(page, 56);
+  await injectOver(page, {
+    level: 8,
+    phase: 'over',
+    finished: [0, 1, 2, 3],
+    winnerTeam: 0,
+    resultText: '升 2 级',
+    tributePlan: [{ from: 3, to: 0 }],
+  });
+
+  await page.getByRole('button', { name: '开始下一局' }).click();
+  const st0 = await getState(page);
+  expect(st0.gongMessage).toBe('🔄 对手B 进贡 A♥，你 还贡 2♠；');
+  expect(st0.tributeInfo.exchanges[0].back).toMatchObject({ s: 'S', r: 15, id: 66 });
+
+  const gate = page.locator('.gd-tribute-card');
+  await expect(gate).toBeVisible();
+  await expect(gate.locator('.gd-tribute-row')).toHaveCount(1);
+  await expect(gate).toContainText('请确认进贡 / 还贡明细，受贡方可改选 ≤10 的非变牌');
+
+  // 候选列表仅为 ≤10 非变牌：不含大小王、J/Q/K/A、级牌 8、红桃级牌变牌
+  // 另并入当前已还出的默认 2♠（高亮可回选），故 12 张手牌候选 + 1 张当前还贡 = 13
+  const choices = gate.locator('.gd-tribute-choice');
+  await expect(choices).toHaveCount(13);
+  const labels = await choices.evaluateAll((els) => els.map((el) => el.getAttribute('aria-label') || ''));
+  expect(labels.every((l) => l.startsWith('改选还贡 '))).toBe(true);
+  expect(labels.some((l) => l === '改选还贡 10♦')).toBe(true);
+  expect(labels.some((l) => /改选还贡 (大王|小王|[JQKA8])/.test(l))).toBe(false);
+  await expect(gate.locator('.gd-tribute-choice-active')).toHaveCount(1);
+  await expect(gate.locator('.gd-tribute-choice-active')).toHaveAttribute('aria-label', '改选还贡 2♠');
+
+  await gate.getByRole('button', { name: '改选还贡 10♦' }).first().click();
+
+  // 弹层与 gong-bar 同步
+  await expect(gate.locator('.gd-tribute-row')).toContainText('10♦');
+  await expect(gate.locator('.gd-tribute-row')).not.toContainText('还贡 2♠');
+  await expect(gate.locator('.gd-tribute-choice-active')).toHaveCount(1);
+  await expect(gate.locator('.gd-tribute-choice-active')).toHaveAttribute('aria-label', '改选还贡 10♦');
+  const bar = page.locator('.gd-gong-bar');
+  await expect(bar).toContainText('🔄 对手B 进贡 A♥，你 还贡 10♦；');
+  await expect(bar).not.toContainText('还贡 2♠');
+
+  // 状态精确交换 + 108 唯一牌守恒 + 先手不变 + 门控未解除
+  const st1 = await getState(page);
+  const newBack = st1.tributeInfo.exchanges[0].back;
+  expect(newBack).toMatchObject({ s: 'D', r: 10 });
+  expect(st1.hands[0].some((x: any) => x.id === newBack.id)).toBe(false);
+  expect(st1.hands[0].some((x: any) => x.id === 66)).toBe(true); // 旧还贡 2♠ 退回你手
+  expect(st1.hands[3].some((x: any) => x.id === newBack.id)).toBe(true);
+  expect(st1.hands.map((h: unknown[]) => h.length)).toEqual([27, 27, 27, 27]);
+  expect(new Set(st1.hands.flat().map((x: any) => x.id)).size).toBe(108);
+  expect(st1.current).toBe(3);
+  expect(st1.turnStart).toBe(3);
+  expect(st1.tributeInfo.leadSeat).toBe(3);
+  expect(await page.evaluate(() => (window as any).__gdPending.size)).toBe(0);
+  await expect(page.locator('.gd-table')).toHaveClass(/gd-watching/);
+
+  // 窄屏 390×844 下候选牌行不溢出
+  await page.setViewportSize({ width: 390, height: 844 });
+  const cardBox = await gate.boundingBox();
+  expect(cardBox).not.toBeNull();
+  expect(cardBox!.x).toBeGreaterThanOrEqual(0);
+  expect(cardBox!.x + cardBox!.width).toBeLessThanOrEqual(390);
+  expect(cardBox!.y + cardBox!.height).toBeLessThanOrEqual(844);
+
+  await gate.getByRole('button', { name: '确认，开始出牌' }).click();
+  await expect(gate).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).__gdPending.size)).toBeGreaterThan(0);
+});

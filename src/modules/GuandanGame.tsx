@@ -37,6 +37,7 @@ export * from '../engine/guandan/core.ts';
 // M2 状态机归一：单机与联机共用 room.ts 的唯一状态类型 / 唯一回合引擎 / 唯一开局函数。
 import {
   type GDGameState, type GDTributeInfo, gdApplyTurn, gdNewGame, nextAliveSeat, maskStateFor, gdTributePreview,
+  gdSetTributeReturn,
 } from '../engine/guandan/room.ts';
 // M2 核心归一：唯一 AI 决策入口 + 唯一选牌口径 + 共享提示 hook
 import { aiDecide } from '../engine/guandanAI';
@@ -1242,7 +1243,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
               </div>
               <div className="gd-rules-sec">
                 <b>接风与进贡</b>
-                <p>一家出完牌且无人能压时，由其队友接风获得出牌权；每局末游向头游进贡最大牌（红桃级牌不进贡），双下时三游另向二游进贡；受贡方还一张 ≤10 的牌，下游合计持有两张大王可抗贡。进贡后由进贡者先出（双下由进贡大牌者先出），抗贡则由头游先出。</p>
+                <p>一家出完牌且无人能压时，由其队友接风获得出牌权；每局末游向头游进贡最大牌（红桃级牌不进贡），双下时三游另向二游进贡；受贡方可自行选择一张 ≤10 的非变牌还贡（默认最小），下游合计持有两张大王可抗贡。进贡后由进贡者先出（双下由进贡大牌者先出），抗贡则由头游先出。</p>
               </div>
               <div className="gd-rules-sec">
                 <b>打 A 与胜负</b>
@@ -1256,13 +1257,22 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
         </div>
       )}
 
-      {/* 进贡/还贡确认门控：确认前禁止出牌与 AI 调度（抗贡同样需确认） */}
+      {/* 进贡/还贡确认门控：确认前禁止出牌与 AI 调度（抗贡同样需确认）；真人受贡方可在弹层内改选还贡牌 */}
       {game.phase === 'playing' && tributeGate && (
         <GuandanTributeGate
           info={tributeGate}
           names={NAMES}
           level={game.level}
           onConfirm={() => setTributeGate(null)}
+          hand={game.hands[0]}
+          returnSeat={0}
+          onReturnChoice={(cardId) => {
+            const r = gdSetTributeReturn(game, 0, cardId);
+            if (r.ok) {
+              setGame(r.state);
+              setTributeGate(r.state.tributeInfo ?? null);
+            }
+          }}
         />
       )}
 

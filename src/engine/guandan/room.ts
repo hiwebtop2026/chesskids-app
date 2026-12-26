@@ -246,10 +246,10 @@ export function gdTributePreview(
   const nameOf = (s: number) => names[s] || SEAT_NAMES[s];
   if (tributePlan.length >= 2) {
     const pairs = tributePlan.map((t) => `${nameOf(t.from)} → ${nameOf(t.to)}`).join('、');
-    return `📮 下一局进贡：${pairs} 各进贡一张最大牌（红桃级牌除外）；受贡方各还贡一张 ≤10 的牌，两路进贡方合计持两张大王可抗贡。`;
+    return `📮 下一局进贡：${pairs} 各进贡一张最大牌（红桃级牌除外）；受贡方各还贡一张 ≤10 的牌（可自行选择非变牌），两路进贡方合计持两张大王可抗贡。`;
   }
   const t = tributePlan[0];
-  return `📮 下一局进贡：${nameOf(t.from)} 向 ${nameOf(t.to)} 进贡一张最大牌（红桃级牌除外），${nameOf(t.to)} 还贡一张 ≤10 的牌；进贡方持两张大王可抗贡。`;
+  return `📮 下一局进贡：${nameOf(t.from)} 向 ${nameOf(t.to)} 进贡一张最大牌（红桃级牌除外），${nameOf(t.to)} 还贡一张 ≤10 的牌（可自行选择非变牌）；进贡方持两张大王可抗贡。`;
 }
 
 /** 牌面文案：大小王不带点数，避免 rankName(0) 生成「0小王 / 0大王」 */
@@ -263,6 +263,112 @@ export function gdTributeKey(info: GDTributeInfo | null | undefined): string {
   if (!info) return '';
   if (info.anti) return `anti:${info.payers.join(',')}@${info.leadSeat}`;
   return `${info.exchanges.map((e) => `${e.from}>${e.to}:${e.given.id}/${e.back ? e.back.id : '-'}`).join('|')}@${info.leadSeat}`;
+}
+
+/** 进贡环节身份键（不含会变化的还贡牌 id）：改选还贡牌不算新开一局，联机不重复弹层/不重置全员确认 */
+export function gdTributeRoundKey(info: GDTributeInfo | null | undefined): string {
+  if (!info) return '';
+  if (info.anti) return `anti:${info.payers.join(',')}@${info.leadSeat}`;
+  return `${info.exchanges.map((e) => `${e.from}>${e.to}:${e.given.id}`).join('|')}@${info.leadSeat}`;
+}
+
+/** 还贡牌合法性：≤10 的非变牌（大小王、J/Q/K/A、级牌、红桃级牌均不可） */
+export function gdCanReturnCard(c: GCard, level: number): boolean {
+  return c.k === undefined && !isWild(c, level) && cardVal(c, level) <= 10;
+}
+
+/**
+ * 还贡候选牌：所有 ≤10 非变牌（按点数升序）；若一手牌中一张都没有，则回退到最小非变牌，
+ * 与 gdNewGame 发牌期默认还贡口径保持一致；连非变牌都没有时返回空数组。
+ * excludeIds 用于排除「刚收到的进贡牌」（它已在受贡方手中且可能 ≤10，不能原样还回）。
+ */
+export function gdReturnableCards(hand: GCard[], level: number, excludeIds?: readonly number[]): GCard[] {
+  const excluded = excludeIds ? new Set(excludeIds) : null;
+  const available = excluded ? hand.filter((c) => !excluded.has(c.id)) : hand;
+  // 稳定排序：同点数时保留手牌原顺序，与 gdNewGame 原默认还贡遍历口径完全一致
+  const legal = available.filter((c) => gdCanReturnCard(c, level))
+    .sort((a, b) => cardVal(a, level) - cardVal(b, level));
+  if (legal.length > 0) return legal;
+  let minIdx = -1;
+  for (let i = 0; i < available.length; i++) {
+    if (isWild(available[i], level)) continue;
+    if (minIdx < 0 || cardVal(available[i], level) < cardVal(available[minIdx], level)) minIdx = i;
+  }
+  return minIdx >= 0 ? [available[minIdx]] : [];
+}
+
+/** 进贡/还贡提示文案：发牌期与还贡改选共用，保证 gongMessage 与 exchanges 始终同步 */
+export function gdTributeGongText(info: GDTributeInfo, names: string[]): string {
+  const nameOf = (s: number) => names[s] || SEAT_NAMES[s];
+  if (info.anti) {
+    const payers = [...info.payers];
+    return `🔄 ${payers.map(nameOf).join('、')} ${payers.length > 1 ? '共' : ''}持有两张大王，抗贡！；`;
+  }
+  let gong = '';
+  for (const e of info.exchanges) {
+    gong += e.back
+      ? `${nameOf(e.from)} 进贡 ${gdCardText(e.given)}，${nameOf(e.to)} 还贡 ${gdCardText(e.back)}；`
+      : `${nameOf(e.from)} 进贡 ${gdCardText(e.given)}；`;
+  }
+  return `🔄 ${gong}`;
+}
+
+/**
+ * 受贡方在确认环节自行改选还贡牌（纯函数增量，不改先手/轮次/门控标记）：
+ * - 仅 playing 且存在未抗贡的 tributeInfo、且 seat 是该路受贡方时允许
+ * - 新牌须属于 seat 手牌、符合 gdCanReturnCard、且不是刚收到的进贡牌
+ * - 双贡时两路受贡方各自按 seat 匹配；同一座位两路时默认取首个匹配，
+ *   也可传 exchangeIndex 明确指定某一路
+ * - 诚实交换旧 back 与新牌，保持 27×4 / 108 唯一 id，并同步重写 gongMessage / handCounts
+ */
+export function gdSetTributeReturn(
+  st: GDGameState,
+  seat: number,
+  cardId: number,
+  exchangeIndex?: number,
+): { ok: true; state: GDGameState } | { ok: false; reason: string } {
+  if (st.phase !== 'playing') return { ok: false, reason: '当前不在对局中，无法改选还贡牌' };
+  const info = st.tributeInfo;
+  if (!info) return { ok: false, reason: '当前无进贡 / 还贡环节' };
+  if (info.anti) return { ok: false, reason: '抗贡环节无需还贡' };
+  const idx = exchangeIndex !== undefined
+    ? (Number.isInteger(exchangeIndex) && exchangeIndex >= 0 && exchangeIndex < info.exchanges.length
+        && info.exchanges[exchangeIndex].to === seat ? exchangeIndex : -1)
+    : info.exchanges.findIndex((e) => e.to === seat);
+  if (idx < 0) return { ok: false, reason: '你不是本路受贡方，无法改选还贡牌' };
+  const ex = info.exchanges[idx];
+  // 当前已还出的牌（已在进贡方手中）再次被点选 → 幂等成功，便于弹层高亮当前选择
+  if (ex.back && ex.back.id === cardId) return { ok: true, state: st };
+  const card = st.hands[seat]?.find((c) => c.id === cardId);
+  if (!card) return { ok: false, reason: '所选牌不在你的手牌中' };
+  if (card.id === ex.given.id) return { ok: false, reason: '不能把刚收到的进贡牌原样还回去' };
+  if (!gdReturnableCards(st.hands[seat], st.level, [ex.given.id]).some((c) => c.id === cardId)) {
+    return { ok: false, reason: '还贡牌须为 ≤10 的非变牌' };
+  }
+
+  const hands = st.hands.map((h) => [...h]);
+  // 先把旧还贡牌移回进贡方，再把新牌从受贡方转给进贡方（牌数不变、牌 id 守恒）
+  if (ex.back) {
+    hands[ex.from] = hands[ex.from].filter((c) => c.id !== ex.back!.id);
+    hands[seat] = hands[seat].filter((c) => c.id !== card.id);
+    hands[seat].push({ ...ex.back });
+  } else {
+    hands[seat] = hands[seat].filter((c) => c.id !== card.id);
+  }
+  hands[ex.from].push({ ...card });
+
+  const nextInfo: GDTributeInfo = {
+    ...info,
+    exchanges: info.exchanges.map((e, i) => (i === idx ? { ...e, back: { ...card } } : e)),
+  };
+  const next: GDGameState = {
+    ...st,
+    hands,
+    tributeInfo: nextInfo,
+    gongMessage: gdTributeGongText(nextInfo, st.playerNames),
+  };
+  if (st.handCounts) next.handCounts = hands.map((h) => h.length);
+  return { ok: true, state: next };
 }
 
 export function gdNewGame(
@@ -294,8 +400,7 @@ export function gdNewGame(
       leadSeat = tributePlan[0].to;
       tributeInfo.anti = true;
       tributeInfo.payers = payers;
-      const payerNames = payers.map((s) => names[s] || SEAT_NAMES[s]).join('、');
-      gong = `🔄 ${payerNames} ${payers.length > 1 ? '共' : ''}持有两张大王，抗贡！；`;
+      // 抗贡文案由 gdTributeGongText 统一生成
     } else {
       let bestFrom = tributePlan[0].from;
       let bestVal = -1;
@@ -313,37 +418,24 @@ export function gdNewGame(
         // 双贡先手：进贡牌点数大者先出；同点保留先出现的向头游进贡者（tributePlan[0]）
         const givenVal = cardVal(given, level);
         if (givenVal > bestVal) { bestVal = givenVal; bestFrom = t.from; }
-        let backIdx = -1;
-        for (let i = 0; i < to.length; i++) {
-          const c = to[i];
-          if (c.k === undefined && cardVal(c, level) <= 10 && !isWild(c, level)) {
-            if (backIdx < 0 || cardVal(c, level) < cardVal(to[backIdx], level)) backIdx = i;
-          }
-        }
-        // 兜底：全手牌均 >10（或仅剩变牌）时还最小非变牌，保证双方手牌仍为 27 张
-        if (backIdx < 0) {
-          for (let i = 0; i < to.length; i++) {
-            if (isWild(to[i], level)) continue;
-            if (backIdx < 0 || cardVal(to[i], level) < cardVal(to[backIdx], level)) backIdx = i;
-          }
-        }
-        if (backIdx >= 0) {
+        // 默认还贡：最小 ≤10 非变牌；兜底为最小非变牌（与 gdReturnableCards 同口径）
+        const candidates = gdReturnableCards(to, level);
+        if (candidates.length > 0) {
+          const backIdx = to.findIndex((c) => c.id === candidates[0].id);
           const back = to.splice(backIdx, 1)[0];
           to.push(given);
           from.push(back);
           tributeInfo.exchanges.push({ from: t.from, to: t.to, given, back });
-          gong += `${names[t.from] || SEAT_NAMES[t.from]} 进贡 ${gdCardText(given)}，${names[t.to] || SEAT_NAMES[t.to]} 还贡 ${gdCardText(back)}；`;
         } else {
           to.push(given);
           tributeInfo.exchanges.push({ from: t.from, to: t.to, given, back: null });
-          gong += `${names[t.from] || SEAT_NAMES[t.from]} 进贡 ${gdCardText(given)}；`;
         }
       }
-      gong = `🔄 ${gong}`;
       // 未抗贡：由进贡方先出（单贡=末游；双贡=进贡牌点数大者，同点取 tributePlan[0].from）
       if (bestVal >= 0) leadSeat = bestFrom;
     }
     tributeInfo.leadSeat = leadSeat;
+    gong = gdTributeGongText(tributeInfo, names);
   }
   const firstSeat2 = leadSeat;
   return {

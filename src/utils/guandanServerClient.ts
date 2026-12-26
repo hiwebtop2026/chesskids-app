@@ -254,6 +254,11 @@ export class GuandanServerClient {
     this.send({ type: 'GD_TRIBUTE_ACK' });
   }
 
+  /** 受贡方自行改选还贡牌（服务端校验 ≤10 非变牌并广播新状态） */
+  tributeReturn(cardId: number): void {
+    this.send({ type: 'GD_TRIBUTE_RETURN', cardId });
+  }
+
   leave(): void {
     const code = this.roomCode;
     this.rawSend({ type: 'GD_LEAVE' });

@@ -28,7 +28,9 @@
 
 import { describe, it, expect } from 'vitest';
 import {
-  gdApplyTurn, gdNewGame, validateGDState, nextAliveSeat, gdTributePreview, gdCardText, gdTributeKey, type GDGameState,
+  gdApplyTurn, gdNewGame, validateGDState, nextAliveSeat, gdTributePreview, gdCardText, gdTributeKey,
+  gdTributeRoundKey, gdTributeGongText, gdCanReturnCard, gdReturnableCards, gdSetTributeReturn,
+  type GDGameState, type GDTributeInfo,
 } from '../../src/engine/guandan/room.ts';
 import {
   analyzePlay, buildDeck, shuffle, cardVal, isWild, type GCard,
@@ -667,5 +669,208 @@ describe('M2a 引擎红线复测（归一后单机也走这条路径）', () => 
     expect(nextAliveSeat(3, [0, 1, 2])).toBe(3);
     expect(nextAliveSeat(4, [0, 1, 2])).toBe(3);
     expect(nextAliveSeat(2, [0, 3, 1])).toBe(2);
+  });
+});
+
+// ================================================================
+// 6. 还贡牌自由选择（ENG-GD-M3-TRIBUTE-CHOICE）
+// ================================================================
+describe('还贡牌自由选择（gdCanReturnCard / gdReturnableCards / gdSetTributeReturn）', () => {
+  const bigJoker = (id = 901): GCard => ({ id, s: 'S', r: 0, k: 1 });
+  const smallJoker = (id = 902): GCard => ({ id, s: 'S', r: 0, k: 0 });
+
+  it('gdCanReturnCard：level 8 时仅 ≤10 非变牌合法（H8/S8/D8/C8/J/Q/K/A/两王全 false，2♠/10♠ true）', () => {
+    expect(gdCanReturnCard(c('S', 15), 8)).toBe(true);  // 2♠ (cardVal=2)
+    expect(gdCanReturnCard(c('S', 10), 8)).toBe(true);
+    expect(gdCanReturnCard(c('H', 9), 8)).toBe(true);
+    for (const s of ['S', 'H', 'D', 'C']) expect(gdCanReturnCard(c(s, 8), 8)).toBe(false); // 级牌 + 红桃级牌变牌
+    for (const r of [11, 12, 13, 14]) expect(gdCanReturnCard(c('S', r), 8)).toBe(false); // J/Q/K/A
+    expect(gdCanReturnCard(bigJoker(), 8)).toBe(false);
+    expect(gdCanReturnCard(smallJoker(), 8)).toBe(false);
+  });
+
+  it('gdCanReturnCard：level 2 四张 2 全 false（levelRank(2)=15→cardVal=16）；level 10 时 10 全 false、9 true；level 14 时 A/K false、10 true', () => {
+    for (const s of ['S', 'H', 'D', 'C']) {
+      expect(gdCanReturnCard(c(s, 15), 2)).toBe(false);
+      expect(gdCanReturnCard(c(s, 10), 10)).toBe(false);
+    }
+    expect(gdCanReturnCard(c('S', 9), 10)).toBe(true);
+    expect(gdCanReturnCard(c('S', 14), 14)).toBe(false);
+    expect(gdCanReturnCard(c('S', 13), 14)).toBe(false);
+    expect(gdCanReturnCard(c('S', 10), 14)).toBe(true);
+  });
+
+  it('gdReturnableCards：仅列合法牌且按点数升序；无 ≤10 牌回退最小非变牌；仅变牌返回空；excludeIds 排除刚收到的进贡牌', () => {
+    const mixed = [c('S', 13), c('H', 8), c('D', 10), c('S', 3), bigJoker(), c('S', 8), c('C', 7)];
+    expect(gdReturnableCards(mixed, 8).map((x) => x.id)).toEqual([
+      mixed[3].id, mixed[6].id, mixed[2].id,
+    ]); // 3♠, 7♣, 10♦（H8 变牌 / S8 级牌 / K / 大王排除）
+    expect(gdReturnableCards(mixed, 8, [mixed[3].id]).map((x) => x.id)).toEqual([mixed[6].id, mixed[2].id]);
+
+    const noLow = [c('D', 12), c('S', 11), c('H', 8), bigJoker()];
+    expect(gdReturnableCards(noLow, 8).map((x) => x.id)).toEqual([noLow[1].id]); // 兜底最小非变牌 J♠
+    expect(gdReturnableCards(noLow, 8, [noLow[1].id]).map((x) => x.id)).toEqual([noLow[0].id]); // 排除后 Q♦
+    expect(gdReturnableCards([c('H', 8), c('H', 8)], 8)).toEqual([]); // 全变牌无牌可还
+    // 与 gdNewGame 兜底同口径：连非变牌都没有时还最小王（保证 27 张守恒）
+    expect(gdReturnableCards([c('H', 8), bigJoker(), smallJoker()], 8).map((x) => x.id)).toEqual([smallJoker().id]);
+  });
+
+  it('单贡合法改选：默认 2♠ → 10♦，手牌/文案/明细同步，27×4 与 108 唯一牌守恒，先手与门控不变', () => {
+    const g = gdNewGame(8, NAMES, 0, 1, [{ from: 3, to: 0 }], lcg(56));
+    const ex0 = g.tributeInfo!.exchanges[0];
+    expect(gdCardText(ex0.back!)).toBe('2♠');
+    const target = g.hands[0].find((x) => gdCardText(x) === '10♦')!;
+    expect(target).toBeTruthy();
+    const roundKey = gdTributeRoundKey(g.tributeInfo);
+    const exactKey = gdTributeKey(g.tributeInfo);
+
+    const r = gdSetTributeReturn(g, 0, target.id);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const s = r.state;
+    expect(s.tributeInfo!.exchanges[0].back!.id).toBe(target.id);
+    expect(gdCardText(s.tributeInfo!.exchanges[0].back!)).toBe('10♦');
+    expect(s.gongMessage).toContain('对手B 进贡 A♥，你 还贡 10♦');
+    expect(s.gongMessage).not.toContain('还贡 2♠');
+    expect(s.gongMessage).toBe(gdTributeGongText(s.tributeInfo!, s.playerNames));
+    // 精确交换：旧 2♠ 回到进贡方 3，新 10♦ 交给 3
+    expect(s.hands[0].some((x) => x.id === ex0.back!.id)).toBe(true);
+    expect(s.hands[0].some((x) => x.id === target.id)).toBe(false);
+    expect(s.hands[3].some((x) => x.id === target.id)).toBe(true);
+    expect(s.hands[3].some((x) => x.id === ex0.back!.id)).toBe(false);
+    expect(s.hands.map((h) => h.length)).toEqual([27, 27, 27, 27]);
+    expect(new Set(s.hands.flat().map((x) => x.id)).size).toBe(108);
+    expect(s.handCounts).toEqual([27, 27, 27, 27]);
+    expect(s.current).toBe(g.current);
+    expect(s.turnStart).toBe(g.turnStart);
+    expect(s.tributeInfo!.leadSeat).toBe(g.tributeInfo!.leadSeat);
+    expect(s.tributeInfo).not.toBeNull(); // 门控未解除
+    expect(gdTributeRoundKey(s.tributeInfo)).toBe(roundKey); // 同一进贡环节
+    expect(gdTributeKey(s.tributeInfo)).not.toBe(exactKey); // 含 back.id 的精确键随改选变化
+    // 重复点选当前已还出的牌 → 幂等成功且返回原状态引用（弹层高亮当前还贡牌）
+    const again = gdSetTributeReturn(s, 0, target.id);
+    expect(again.ok).toBe(true);
+    if (again.ok) expect(again.state).toBe(s);
+  });
+
+  it('非法改选全拒：J/Q/K/A、级牌/红桃级牌、两王、非手牌、非受贡方、抗贡态、over 态、无 tributeInfo', () => {
+    const g = gdNewGame(8, NAMES, 0, 1, [{ from: 3, to: 0 }], lcg(56));
+    const illegal = [
+      c('S', 11), c('S', 12), c('S', 13), c('S', 14), c('S', 15),
+      c('S', 8), c('H', 8), bigJoker(), smallJoker(), { id: 999999, s: 'S', r: 4 },
+    ];
+    for (const card of illegal) {
+      const r = gdSetTributeReturn(g, 0, card.id);
+      expect(r.ok).toBe(false);
+    }
+    const okCard = g.hands[0].find((x) => gdCanReturnCard(x, 8))!;
+    expect(gdSetTributeReturn(g, 1, okCard.id).ok).toBe(false); // 非受贡方
+    expect(gdSetTributeReturn(g, 3, okCard.id).ok).toBe(false); // 进贡方
+    expect(gdSetTributeReturn(g, 0, okCard.id, 1).ok).toBe(false); // 越界 exchangeIndex
+    expect(gdSetTributeReturn({ ...g, phase: 'over' }, 0, okCard.id).ok).toBe(false);
+    expect(gdSetTributeReturn({ ...g, tributeInfo: null }, 0, okCard.id).ok).toBe(false);
+    const antiInfo: GDTributeInfo = { anti: true, payers: [3], exchanges: [], leadSeat: 0 };
+    expect(gdSetTributeReturn({ ...g, tributeInfo: antiInfo }, 0, okCard.id).ok).toBe(false);
+  });
+
+  it('合成夹具（given ≤10 已在受贡方手中）：候选集合排除 given，提交 given 返回 ok:false 且原状态引用不变', () => {
+    const given = c('S', 10);  // level 8 时 10♠ ≤10 且非变牌
+    const oldBack = c('H', 3);
+    const other = c('D', 7);
+    const st = base(8, [[given, oldBack, other, c('S', 8)], [c('S', 4)], [c('S', 5)], [c('S', 6)]], {
+      tributeInfo: { anti: false, payers: [3], exchanges: [{ from: 3, to: 0, given, back: oldBack }], leadSeat: 3 },
+      gongMessage: gdTributeGongText({ anti: false, payers: [3], exchanges: [{ from: 3, to: 0, given, back: oldBack }], leadSeat: 3 }, NAMES),
+    });
+    const choices = gdReturnableCards(st.hands[0], st.level, [given.id]);
+    expect(choices.map((x) => x.id)).not.toContain(given.id);
+    expect(choices.map((x) => x.id)).toEqual([oldBack.id, other.id]);
+    const reject = gdSetTributeReturn(st, 0, given.id);
+    expect(reject.ok).toBe(false);
+    expect(st.tributeInfo!.exchanges[0].back!.id).toBe(oldBack.id);
+    // 合法改选成功
+    const ok = gdSetTributeReturn(st, 0, other.id);
+    expect(ok.ok).toBe(true);
+    if (ok.ok) {
+      expect(ok.state.tributeInfo!.exchanges[0].back!.id).toBe(other.id);
+      expect(ok.state.hands[0].some((x) => x.id === given.id)).toBe(true); // 进贡牌仍在受贡方手中
+    }
+  });
+
+  it('双贡两路链式改选互不覆盖：108 唯一 id 守恒、current/turnStart/leadSeat 不变、gongMessage 两路同步', () => {
+    const g = gdNewGame(8, NAMES, 1, 0, [{ from: 1, to: 2 }, { from: 3, to: 0 }], lcg(66));
+    expect(g.gongMessage).toContain('队友 还贡 2♠');
+    expect(g.gongMessage).toContain('你 还贡 2♦');
+    const ex2 = g.tributeInfo!.exchanges.find((e) => e.to === 2)!;
+    const ex0 = g.tributeInfo!.exchanges.find((e) => e.to === 0)!;
+    const pick = (st: GDGameState, seat: number, givenId: number) =>
+      gdReturnableCards(st.hands[seat], st.level, [givenId]).find((x) => cardVal(x, st.level) >= 9)!;
+    const card2 = pick(g, 2, ex2.given.id);
+    const r1 = gdSetTributeReturn(g, 2, card2.id);
+    expect(r1.ok).toBe(true);
+    if (!r1.ok) return;
+    const card0 = pick(r1.state, 0, ex0.given.id);
+    const r2 = gdSetTributeReturn(r1.state, 0, card0.id);
+    expect(r2.ok).toBe(true);
+    if (!r2.ok) return;
+    const s = r2.state;
+    const e2 = s.tributeInfo!.exchanges.find((e) => e.to === 2)!;
+    const e0 = s.tributeInfo!.exchanges.find((e) => e.to === 0)!;
+    expect(e2.back!.id).toBe(card2.id); // 第一路不被第二路覆盖
+    expect(e0.back!.id).toBe(card0.id);
+    expect(s.gongMessage).toContain(`队友 还贡 ${gdCardText(card2)}`);
+    expect(s.gongMessage).toContain(`你 还贡 ${gdCardText(card0)}`);
+    expect(s.gongMessage).not.toContain('还贡 2♠');
+    expect(s.gongMessage).not.toContain('还贡 2♦');
+    expect(s.hands.map((h) => h.length)).toEqual([27, 27, 27, 27]);
+    expect(new Set(s.hands.flat().map((x) => x.id)).size).toBe(108);
+    expect(s.current).toBe(g.current);
+    expect(s.turnStart).toBe(g.turnStart);
+    expect(s.tributeInfo!.leadSeat).toBe(g.tributeInfo!.leadSeat);
+  });
+
+  it('同一座位双路：exchangeIndex 可分别改选；不传索引按首个匹配处理', () => {
+    const given1 = c('S', 13), given2 = c('D', 12);
+    const back1 = c('S', 3), back2 = c('D', 4), other = c('H', 9);
+    const info: GDTributeInfo = {
+      anti: false, payers: [1, 3], leadSeat: 1,
+      exchanges: [
+        { from: 1, to: 0, given: given1, back: back1 },
+        { from: 3, to: 0, given: given2, back: back2 },
+      ],
+    };
+    const st = base(8, [[given1, given2, back1, back2, other], [c('S', 5)], [c('S', 6)], [c('S', 7)]], {
+      tributeInfo: info, gongMessage: gdTributeGongText(info, NAMES),
+    });
+    const r = gdSetTributeReturn(st, 0, other.id, 1);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.state.tributeInfo!.exchanges[0].back!.id).toBe(back1.id);
+    expect(r.state.tributeInfo!.exchanges[1].back!.id).toBe(other.id);
+    const rDefault = gdSetTributeReturn(st, 0, other.id); // 默认首个匹配（index 0）
+    expect(rDefault.ok).toBe(true);
+    if (rDefault.ok) {
+      expect(rDefault.state.tributeInfo!.exchanges[0].back!.id).toBe(other.id);
+      expect(rDefault.state.tributeInfo!.exchanges[1].back!.id).toBe(back2.id);
+    }
+  });
+
+  it('兜底场景（无 ≤10 牌）：候选为最小非变牌，仍可在非变牌间改选，变牌/王不可', () => {
+    const given = c('S', 13), back = c('S', 11), alt = c('D', 12);
+    const wild = c('H', 8), joker = bigJoker();
+    const info: GDTributeInfo = { anti: false, payers: [3], exchanges: [{ from: 3, to: 0, given, back }], leadSeat: 3 };
+    const st = base(8, [[back, alt, wild, joker], [c('S', 4)], [c('S', 5)], [c('S', 6)]], {
+      tributeInfo: info, gongMessage: gdTributeGongText(info, NAMES),
+    });
+    expect(gdReturnableCards(st.hands[0], 8, [given.id]).map((x) => x.id)).toEqual([back.id]);
+    expect(gdSetTributeReturn(st, 0, wild.id).ok).toBe(false);
+    expect(gdSetTributeReturn(st, 0, joker.id).ok).toBe(false);
+    expect(gdSetTributeReturn(st, 0, alt.id).ok).toBe(false); // 兜底只认最小非变牌
+    const r = gdSetTributeReturn(st, 0, back.id);
+    expect(r.ok).toBe(true); // 维持默认兜底还贡（幂等返回原状态）
+    if (r.ok) {
+      expect(r.state).toBe(st);
+      expect(r.state.tributeInfo!.exchanges[0].back!.id).toBe(back.id);
+      expect(r.state.gongMessage).toContain('你 还贡 J♠');
+    }
   });
 });
