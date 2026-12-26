@@ -11,7 +11,7 @@
  */
 import crypto from 'node:crypto';
 import {
-  gdNewGame, gdApplyTurn, maskStateFor,
+  gdNewGame, gdApplyTurn, maskStateFor, gdSetTributeReturn,
 } from '../src/engine/guandan/room.ts';
 import { analyzePlay, canBeat, cardVal } from '../src/engine/guandan/core.ts';
 import { aiDecide, generateAINames } from '../src/engine/guandanAI.ts';
@@ -92,6 +92,7 @@ function createRoom(hostSeat, hostName, hostToken, clientIp = 'unknown') {
     turnTimer: null,
     tributeTimer: null,
     tributePending: null,
+    tributeReturnPending: null,
     disconnectTimers: [null, null, null, null],
     createdAt: now,
     lastActivityAt: now,
@@ -142,23 +143,27 @@ function clearTimers(room) {
   if (room.turnTimer) { clearTimeout(room.turnTimer); room.turnTimer = null; }
   if (room.tributeTimer) { clearTimeout(room.tributeTimer); room.tributeTimer = null; }
   room.tributePending = null;
+  room.tributeReturnPending = null;
   for (let i = 0; i < 4; i++) {
     if (room.disconnectTimers[i]) { clearTimeout(room.disconnectTimers[i]); room.disconnectTimers[i] = null; }
   }
 }
 
 // ===== 进贡 / 还贡确认门控 =====
-// 新一局带进贡/还贡（或抗贡）时，所有在线真人必须确认后，才开始 AI / 回合超时计时；
-// 未确认期间拒绝任何出牌/过牌，避免「进贡环节还没走完就直接出牌」。
+// 新一局带进贡/还贡（或抗贡）时，所有在线真人必须确认、且真人受贡方须完成还贡选牌后，
+// 才开始 AI / 回合超时计时；未确认期间拒绝任何出牌/过牌，避免「进贡环节还没走完就直接出牌」。
+// 超时策略：已提交的 GD_TRIBUTE_RETURN 均已生效；尚未选牌的真人受贡方视为「接受默认还贡」并放行。
 function clearTributeWait(room) {
   if (room.tributeTimer) { clearTimeout(room.tributeTimer); room.tributeTimer = null; }
   room.tributePending = null;
+  room.tributeReturnPending = null;
 }
 
 /** 进贡/还贡环节完成：清掉状态中的待确认标记 → 广播（重连/其他端不再重复弹确认）→ 开始回合计时 */
 function finishTributeWait(room) {
   if (room.tributeTimer) { clearTimeout(room.tributeTimer); room.tributeTimer = null; }
   room.tributePending = null;
+  room.tributeReturnPending = null;
   if (room.state && room.state.tributeInfo) {
     room.state = { ...room.state, tributeInfo: null };
     broadcastState(room);
@@ -166,33 +171,51 @@ function finishTributeWait(room) {
   scheduleTurn(room);
 }
 
+function maybeFinishTributeWait(room) {
+  if (room.tributePending && room.tributePending.size === 0
+    && (!room.tributeReturnPending || room.tributeReturnPending.size === 0)) {
+    finishTributeWait(room);
+  }
+}
+
 function beginTributeWait(room) {
   clearTributeWait(room);
   const st = room.state;
   if (!st || st.phase !== 'playing' || !st.tributeInfo) { scheduleTurn(room); return; }
   const pending = new Set();
+  const returnPending = new Set();
   for (const p of room.seats) {
-    if (p && !p.isAI && p.online) pending.add(p.seat);
+    if (p && !p.isAI && p.online) {
+      pending.add(p.seat);
+      // AI 受贡方在 gdNewGame 发牌期自动选默认牌；真人受贡方须通过选牌或确认接受当前牌
+      if (!st.tributeInfo.anti && st.tributeInfo.exchanges.some((e) => e.to === p.seat)) {
+        returnPending.add(p.seat);
+      }
+    }
   }
-  if (pending.size === 0) { finishTributeWait(room); return; }
+  if (pending.size === 0 && returnPending.size === 0) { finishTributeWait(room); return; }
   room.tributePending = pending;
+  room.tributeReturnPending = returnPending;
   room.tributeTimer = setTimeout(() => {
     room.tributeTimer = null;
-    if (room.tributePending) finishTributeWait(room);
+    // 超时：已生效的改选保留；未选牌者接受默认还贡 → 门控放行
+    if (room.tributePending || room.tributeReturnPending) finishTributeWait(room);
   }, TRIBUTE_ACK_MS);
 }
 
 function ackTribute(room, seat) {
   if (!room.tributePending || !room.tributePending.has(seat)) return;
   room.tributePending.delete(seat);
-  if (room.tributePending.size === 0) finishTributeWait(room);
+  // 确认即视为接受当前还贡牌（默认或已改选）
+  room.tributeReturnPending?.delete(seat);
+  maybeFinishTributeWait(room);
 }
 
-/** 进贡等待期间该座位掉线/托管 → 不再等待它确认 */
+/** 进贡等待期间该座位掉线/托管 → 不再等待它确认与选牌 */
 function releaseTributeSeat(room, seat) {
-  if (room.tributePending && room.tributePending.delete(seat) && room.tributePending.size === 0) {
-    finishTributeWait(room);
-  }
+  const ackChanged = !!room.tributePending && room.tributePending.delete(seat);
+  const returnChanged = !!room.tributeReturnPending && room.tributeReturnPending.delete(seat);
+  if (ackChanged || returnChanged) maybeFinishTributeWait(room);
 }
 
 function roomAlive(room) {
@@ -289,7 +312,9 @@ function fallbackPlay(st, seat) {
 
 /** 应用一手牌并广播新状态 */
 function applyAndAdvance(room, seat, cards) {
-  if (room.tributePending && room.tributePending.size > 0) return '请先确认进贡/还贡环节，确认后才能出牌';
+  if ((room.tributePending && room.tributePending.size > 0)
+    || (room.tributeReturnPending && room.tributeReturnPending.size > 0)
+    || (room.state && room.state.tributeInfo)) return '请先确认进贡/还贡环节，确认后才能出牌';
   const st = room.state;
   const check = validatePlay(st, seat, cards);
   if (!check.ok) return check.reason || '非法出牌';
@@ -335,7 +360,9 @@ function autoMove(room, seat, difficulty) {
 
 /** 为当前回合安排定时器：AI 自动出牌 / 掉线托管 / 真人超时兜底 */
 function scheduleTurn(room) {
-  if (room.tributePending && room.tributePending.size > 0) return; // 进贡/还贡确认未完成：先不启动任何出牌计时
+  if ((room.tributePending && room.tributePending.size > 0)
+    || (room.tributeReturnPending && room.tributeReturnPending.size > 0)
+    || (room.state && room.state.tributeInfo)) return; // 进贡/还贡确认与选牌未完成：先不启动任何出牌计时
   if (room.aiTimer) { clearTimeout(room.aiTimer); room.aiTimer = null; }
   if (room.turnTimer) { clearTimeout(room.turnTimer); room.turnTimer = null; }
   const st = room.state;
@@ -655,6 +682,27 @@ export function attachGuandan(ws, clientIp = 'unknown') {
         // 客户端确认已阅读本局进贡/还贡（或抗贡）环节；全员确认后服务端才开始回合计时
         if (!room || !isActiveSeat(room)) return true;
         if (room.state && room.state.phase === 'playing') ackTribute(room, ctx.seat);
+        return true;
+      }
+
+      case 'GD_TRIBUTE_RETURN': {
+        // 真人受贡方自行改选还贡牌（≤10 非变牌）；仅更新状态并广播，不解除全员确认门控
+        if (!room || !isActiveSeat(room)) return true;
+        if (!room.state || room.state.phase !== 'playing' || !room.state.tributeInfo) {
+          send(ws, { type: 'GD_ERROR', code: 'TRIBUTE_RETURN_REJECTED', message: '当前无进贡 / 还贡环节' });
+          return true;
+        }
+        const res = gdSetTributeReturn(room.state, ctx.seat, Number(msg.cardId));
+        if (!res.ok) {
+          send(ws, { type: 'GD_ERROR', code: 'TRIBUTE_RETURN_REJECTED', message: res.reason });
+          return true;
+        }
+        room.state = res.state;
+        room.lastActivityAt = Date.now();
+        room.tributeReturnPending?.delete(ctx.seat);
+        broadcastState(room);
+        // 仅在全员 ACK 与选牌都完成时收尾；绝不直接调用 scheduleTurn
+        maybeFinishTributeWait(room);
         return true;
       }
 

@@ -1776,3 +1776,16 @@
 .gd3-stage .gd-tribute-card-name { color: #ffe2ad; }
 .gd3-stage .gd-tribute-lead { color: #b9c9c1; }
 .gd3-stage .gd-tribute-lead b { color: #ffd54f; }
+.gd3-stage .gd-tribute-choices-wrap { margin-top: 6px; }
+.gd3-stage .gd-tribute-choice-hint { color: #b9c9c1; }
+.gd3-stage .gd-tribute-choice { background: rgba(232, 196, 119, 0.08); }
+.gd3-stage .gd-tribute-choice-active { background: rgba(255, 213, 79, 0.16); }
+/* 窄屏 390×844：候选牌更紧凑，弹层不溢出 */
+@media (max-width: 640px) {
+  .gd3-stage .gd-tribute-card { padding: 14px 14px !important; }
+  .gd3-stage .gd-tribute-row { padding: 7px 6px; gap: 4px; }
+  .gd3-stage .gd-tribute-choices { max-height: 96px; gap: 3px; }
+  .gd3-stage .gd-tribute-choice .gd-mini-card { width: 26px; height: 38px; }
+  .gd3-stage .gd-tribute-choice-hint,
+  .gd3-stage .gd-tribute-choice-empty { font-size: 10px; }
+}
