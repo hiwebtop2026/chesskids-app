@@ -36,7 +36,7 @@ import {
 import {
   type GDOnlineState,
   validateGDState, gdApplyTurn, gdNewGame, teamOf, SEAT_NAMES, gdTributePreview,
-  gdTributeRoundKey, gdSetTributeReturn,
+  gdTributeRoundKey, gdSetTributeReturn, gdHasTeamFinished,
   type GDTributeInfo,
 } from '../engine/guandan/room.ts';
 export * from '../engine/guandan/room.ts';
@@ -1442,6 +1442,8 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     if (!game || game.phase !== 'playing') return;
     if (status !== 'playing') return;
     if (aiPlayers.length === 0) return;
+    // 任一方两人已出完 → 本局应已结算，兜底阻止 AI 继续出牌
+    if (gdHasTeamFinished(game.finished)) return;
     // 进贡/还贡环节未确认（本端或仍有真人在确认）→ AI 不得抢先出牌
     if (tributeGate || game.tributeInfo || tributePendingSeats.length > 0 || tributeReturnPendingSeats.length > 0) return;
 

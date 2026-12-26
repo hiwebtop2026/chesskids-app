@@ -36,7 +36,7 @@ import {
 export * from '../engine/guandan/core.ts';
 // M2 状态机归一：单机与联机共用 room.ts 的唯一状态类型 / 唯一回合引擎 / 唯一开局函数。
 import {
-  type GDGameState, type GDTributeInfo, gdApplyTurn, gdNewGame, nextAliveSeat, maskStateFor, gdTributePreview,
+  type GDGameState, type GDTributeInfo, gdApplyTurn, gdNewGame, nextAliveSeat, maskStateFor, gdTributePreview, gdHasTeamFinished,
   gdSetTributeReturn,
 } from '../engine/guandan/room.ts';
 // M2 核心归一：唯一 AI 决策入口 + 唯一选牌口径 + 共享提示 hook
@@ -645,10 +645,9 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
     // 先清掉上一轮排定的 AI 定时器（进贡/还贡门控、结算态、轮次切换时都不得残留旧定时器）
     if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
     if (!game || game.phase !== 'playing' || game.current === 0 || tributeGate) return;
-    // 防御：任何一对玩家已双下（同队两人出完）却仍 playing（异常态）→ 停止 AI 出牌，
+    // 防御：任一方两人已出完（头游+二游 / 头游+三游 / 二游+三游）却仍 playing（异常态）→ 停止 AI 出牌，
     // 对手绝不能再出（正常流程 gdApplyTurn 已结算，此处兜底防死循环/残留）
-    const fin = game.finished;
-    if (fin.length >= 2 && ((fin[0] ^ 2) === fin[1])) return;
+    if (gdHasTeamFinished(game.finished)) return;
     const p = game.current;
     // 防御：若 current 指向已出完（finished）的座位，直接推进到下一活人，避免死锁
     if (game.finished.includes(p)) {

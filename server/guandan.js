@@ -11,7 +11,7 @@
  */
 import crypto from 'node:crypto';
 import {
-  gdNewGame, gdApplyTurn, maskStateFor, gdSetTributeReturn,
+  gdNewGame, gdApplyTurn, maskStateFor, gdSetTributeReturn, gdHasTeamFinished,
 } from '../src/engine/guandan/room.ts';
 import { analyzePlay, canBeat, cardVal } from '../src/engine/guandan/core.ts';
 import { aiDecide, generateAINames } from '../src/engine/guandanAI.ts';
@@ -363,6 +363,7 @@ function scheduleTurn(room) {
   if ((room.tributePending && room.tributePending.size > 0)
     || (room.tributeReturnPending && room.tributeReturnPending.size > 0)
     || (room.state && room.state.tributeInfo)) return; // 进贡/还贡确认与选牌未完成：先不启动任何出牌计时
+  if (room.state && gdHasTeamFinished(room.state.finished)) return; // 任一方两人已出完：兜底禁止继续调度
   if (room.aiTimer) { clearTimeout(room.aiTimer); room.aiTimer = null; }
   if (room.turnTimer) { clearTimeout(room.turnTimer); room.turnTimer = null; }
   const st = room.state;
