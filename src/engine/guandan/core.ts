@@ -50,9 +50,25 @@ export function isWild(c: GCard, level: number): boolean {
 export const WILD_SINGLE_KEY = 16; // 保留兼容：红桃级牌单出 = 级牌（同级 16）
 export const WILD_GROUP_KEY = 16;  // 双变牌成对/三张 = 级牌组（同级 16）
 
-// 顺子/连对用点数：2 不能进顺子，级牌在顺子里按原数
+// 顺子/同花顺/钢板用点数：2 不能进顺子，级牌在顺子里按原数
 function seqVal(r: number): number {
   return r; // 3..14 参与顺子；15(2) 不可
+}
+
+/**
+ * 连对专用点数映射：非打 2 时 r=15（点数 2）作为最低端 2，使 2-3-4 三连对成立；
+ * 打 2（levelRank(level)===15）时 r=15 是级牌（cardVal=16，H15 为变牌），不得进连对。
+ * 顺子/同花顺/钢板仍用 onlySeqOk 固定 3..14。
+ */
+export function seqRank(r: number, level = 2): number {
+  return levelRank(level) !== 15 && r === 15 ? 2 : r;
+}
+
+/** 连对连续性校验（点数空间 2..14，2-3-4 连续）；顺子/钢板仍用 onlySeqOk 排除 2 */
+function pairSeqOk(rs: number[], level: number): boolean {
+  const vals = rs.map((r) => seqRank(r, level));
+  for (let i = 1; i < vals.length; i++) if (vals[i] !== vals[i - 1] + 1) return false;
+  return vals.every((v) => v >= 2 && v <= 14);
 }
 
 // ================================================================
@@ -196,29 +212,32 @@ export function groupHand(hand: GCard[], level: number, scheme: number = 0): Han
       trio = false;
       const ng = groupByR(avail().filter((c) => !isWild(c, level)));
       const ws = wildsOf(avail());
-      // 按牌力排序且过滤 2：级牌优先、2 不能进连对
+      // 连对点数空间 2..14：非打 2 时 r=15(2) 映射为最低端 2；打 2 时 r=15 为级牌，不进连对
       const pairRanks = [...ng.entries()].filter(([, arr]) => arr.length >= 2)
-        .map(([k]) => k).filter((k) => k >= 3 && k <= 14)
-        .sort((a, b) => b - a);
+        .map(([k]) => k).filter((k) => seqRank(k, level) >= 2 && seqRank(k, level) <= 14)
+        .sort((a, b) => seqRank(b, level) - seqRank(a, level));
       for (let i = 0; i + 2 < pairRanks.length; i++) {
-        if (pairRanks[i + 1] === pairRanks[i] - 1 && pairRanks[i + 2] === pairRanks[i] - 2) {
+        if (seqRank(pairRanks[i + 1], level) === seqRank(pairRanks[i], level) - 1 &&
+            seqRank(pairRanks[i + 2], level) === seqRank(pairRanks[i], level) - 2) {
           const pick = [pairRanks[i], pairRanks[i + 1], pairRanks[i + 2]].flatMap((k) => ng.get(k)!.slice(0, 2));
-          take(pick, `三连对 ${rankName(pairRanks[i])}`);
+          take(pick, `三连对 ${rankName(seqRank(pairRanks[i], level))}`);
           trio = true;
           break;
         }
       }
       if (!trio) {
-        const cand = [...ng.entries()].filter(([, arr]) => arr.length >= 1).map(([k, arr]) => ({ k, have: Math.min(2, arr.length) }));
-        const rankSet = new Set(cand.map((c) => c.k));
-        for (let hi = 14; hi >= 5; hi--) {
-          const seq = [hi, hi - 1, hi - 2];
-          if (!seq.every((r) => rankSet.has(r))) continue;
+        const cand = [...ng.entries()]
+          .filter(([k]) => seqRank(k, level) >= 2 && seqRank(k, level) <= 14)
+          .map(([k, arr]) => ({ v: seqRank(k, level), k, have: Math.min(2, arr.length) }));
+        const rankSet = new Set(cand.map((c) => c.v));
+        for (let hi = 14; hi >= 4; hi--) {
+          const seq = [hi, hi - 1, hi - 2]; // 连对点数空间（2..14）
+          if (!seq.every((v) => rankSet.has(v))) continue;
           let need = 0;
           const pick: GCard[] = [];
-          for (const r of seq) {
-            const item = cand.find((c) => c.k === r)!;
-            pick.push(...ng.get(r)!.slice(0, item.have));
+          for (const v of seq) {
+            const item = cand.find((c) => c.v === v)!;
+            pick.push(...ng.get(item.k)!.slice(0, item.have));
             need += 2 - item.have;
           }
           if (need > 0 && need <= ws.length) {
@@ -449,21 +468,22 @@ export function analyzePlay(cards: GCard[], level: number): PlayInfo | null {
   if (w > 0 && n >= 6) {
     const ng = groupByR(normal);
     const nArr = [...ng.entries()].filter(([, g]) => g.every((c) => c.k === undefined));
-    // 连对：每组 ≤2 张，变牌补齐成对
+    // 连对：每组 ≤2 张，变牌补齐成对（含点数 2 作为最低端）
     if (n % 2 === 0 && n / 2 >= 3) {
       let ok = true;
       const rs: number[] = [];
       let need = 0;
       for (const [r, g] of nArr) {
-        if (r < 3 || r > 14) { ok = false; break; }
+        const v = seqRank(r, level);
+        if (v < 2 || v > 14) { ok = false; break; }
         if (g.length > 2) { ok = false; break; }
         rs.push(r);
         need += 2 - g.length;
       }
       if (ok && need <= w && nArr.length === n / 2) {
-        rs.sort((a, b) => a - b);
-        if (onlySeqOk(rs)) {
-          return { type: 'PAIR_SEQ', key: seqVal(rs[rs.length - 1]), size: n, cards };
+        rs.sort((a, b) => seqRank(a, level) - seqRank(b, level));
+        if (pairSeqOk(rs, level)) {
+          return { type: 'PAIR_SEQ', key: seqRank(rs[rs.length - 1], level), size: n, cards };
         }
       }
     }
@@ -487,9 +507,12 @@ export function analyzePlay(cards: GCard[], level: number): PlayInfo | null {
     }
   }
 
-  // 连对（纯牌，3+ 对连续）
-  if (w === 0 && n >= 6 && n % 2 === 0 && sizes.every((s) => s === 2) && onlySeqOk(ranks)) {
-    return { type: 'PAIR_SEQ', key: seqVal(ranks[ranks.length - 1]), size: n, cards };
+  // 连对（纯牌，3+ 对连续；非打 2 时允许 223344 → key=4）
+  if (w === 0 && n >= 6 && n % 2 === 0 && sizes.every((s) => s === 2)) {
+    const seqRanks = [...ranks].sort((a, b) => seqRank(a, level) - seqRank(b, level));
+    if (pairSeqOk(seqRanks, level)) {
+      return { type: 'PAIR_SEQ', key: seqRank(seqRanks[seqRanks.length - 1], level), size: n, cards };
+    }
   }
 
   // 顺子 / 同花顺（固定 5 张；变牌补缺口）
@@ -710,7 +733,7 @@ export function findSmallestBeat(hand: GCard[], prev: PlayInfo, level: number): 
   }
   if (prev.type === 'PAIR_SEQ') {
     const len = prev.size / 2;
-    return findSeq(hand, len * 2, prev.key, true);
+    return findSeq(hand, len * 2, prev.key, true, false, level);
   }
   if (prev.type === 'PLANE') {
     const len = prev.size / 3;
@@ -851,7 +874,7 @@ export function allBeats(hand: GCard[], prev: PlayInfo, level: number): GCard[][
     for (let min = prev.key + 1; min <= 14; min++) { const seq = findSeq(hand, 5, min - 1, false); if (seq) { const k = seq.map((c) => c.id).sort((a, b) => a - b).join(','); if (!pushed.has(k)) { pushed.add(k); push(seq); } } }
   } else if (prev.type === 'PAIR_SEQ') {
     const pushed = new Set<string>();
-    for (let min = prev.key + 1; min <= 14; min++) { const seq = findSeq(hand, prev.size, min - 1, true); if (seq) { const k = seq.map((c) => c.id).sort((a, b) => a - b).join(','); if (!pushed.has(k)) { pushed.add(k); push(seq); } } }
+    for (let min = prev.key + 1; min <= 14; min++) { const seq = findSeq(hand, prev.size, min - 1, true, false, level); if (seq) { const k = seq.map((c) => c.id).sort((a, b) => a - b).join(','); if (!pushed.has(k)) { pushed.add(k); push(seq); } } }
   } else if (prev.type === 'PLANE') {
     const pushed = new Set<string>();
     for (let min = prev.key + 1; min <= 14; min++) { const seq = findSeq(hand, prev.size, min - 1, false, true); if (seq) { const k = seq.map((c) => c.id).sort((a, b) => a - b).join(','); if (!pushed.has(k)) { pushed.add(k); push(seq); } } }
@@ -861,24 +884,28 @@ export function allBeats(hand: GCard[], prev: PlayInfo, level: number): GCard[][
   return out;
 }
 
-// 找顺子：len 张连续（或连对 len 张=len/2 对）
-export function findSeq(hand: GCard[], len: number, minKey: number, isPair: boolean, isPlane = false): GCard[] | null {
+// 找顺子：len 张连续（或连对 len 张=len/2 对；仅连对且非打 2 允许 r=15 映射为 2）
+export function findSeq(
+  hand: GCard[], len: number, minKey: number, isPair: boolean, isPlane = false, level = 2,
+): GCard[] | null {
   const groups = groupByR(hand);
   const usable = new Map<number, GCard[]>();
+  const rankVal = (r: number): number => (isPair ? seqRank(r, level) : r);
   for (const [r, g] of groups) {
-    if (r < 3 || r > 14) continue;
+    const v = rankVal(r);
+    if (v < (isPair ? 2 : 3) || v > 14) continue;
     const need = isPair ? 2 : isPlane ? 3 : 1;
     if (g.length >= need) usable.set(r, g.slice(0, need));
   }
-  const ranks = [...usable.keys()].sort((a, b) => a - b);
+  const ranks = [...usable.keys()].sort((a, b) => rankVal(a) - rankVal(b));
   const step = isPair ? 2 : isPlane ? 3 : 1;
   const count = len / step;
   for (let i = 0; i + count <= ranks.length; i++) {
     const seg = ranks.slice(i, i + count);
     let ok = true;
-    for (let j = 1; j < seg.length; j++) if (seg[j] !== seg[j - 1] + 1) { ok = false; break; }
+    for (let j = 1; j < seg.length; j++) if (rankVal(seg[j]) !== rankVal(seg[j - 1]) + 1) { ok = false; break; }
     if (!ok) continue;
-    const top = seg[seg.length - 1];
+    const top = rankVal(seg[seg.length - 1]);
     if (top <= minKey) continue;
     return seg.flatMap((r) => usable.get(r)!);
   }
