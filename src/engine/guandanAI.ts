@@ -421,6 +421,40 @@ function aiLead(
 }
 
 // ================================================================
+// 报牌必拦（对手报牌且领跑时的炸弹拦截）
+// ================================================================
+/**
+ * 【实战·报牌必拦】任一对手报牌（剩余 ≤10 张）且当前由对手领跑（出牌者是对手）时，
+ * 若其出的不是「小王/大王/王炸」这类已消耗顶级牌的压轴牌（prev.key ≤ 16），
+ * 我方只要有能压的炸弹就必须立即夺回出牌权，绝不能留炸等到对手头游之后。
+ * 注意：报牌对手未必是「最后一手」的出牌者（另一对手可能刚压过他），故按两名对手
+ * 的剩余牌数判定威胁，而不是只看 lastPlayBy。
+ *
+ * 该判定必须在 aiFollow 的 pickSmartBeat 之前执行：否则普通单牌/顺子会先被选中
+ * 并直接返回，decideBomb 根本不会被调用，炸弹仍攥在手里放对手跑出头游。
+ * 优先级高于 support 保留炸弹、炸弹数量门槛、上家方向限制与档位 mustBombThreshold。
+ */
+function reportedBombBeat(
+  hand: GCard[],
+  prev: PlayInfo,
+  level: number,
+  mySeat: number,
+  lastPlayBy: number,
+  handCounts: number[],
+): GCard[] | null {
+  const partnerSeat = mySeat ^ 2;
+  if (lastPlayBy === mySeat || lastPlayBy === partnerSeat) return null;
+  if (prev.key > 16) return null;
+  const oppSeats = [(mySeat + 1) % 4, (mySeat + 3) % 4];
+  const reported = oppSeats.some((s) => handCounts[s] >= 1 && handCounts[s] <= 10);
+  if (!reported) return null;
+  for (const b of bombCandidates(hand, level)) {
+    if (bombBeatInfo(b.cards, level, prev)) return b.cards;
+  }
+  return null;
+}
+
+// ================================================================
 // 炸弹决策
 // ================================================================
 function decideBomb(
@@ -572,6 +606,21 @@ function aiFollow(
         if (info && canBeat(prev, info)) return cards;
       }
     }
+  }
+
+  // 【实战·报牌必拦】任一对手报牌（≤10 张）且当前由对手领跑时，有能压的炸弹优先于普通跟牌与
+  // support 保留炸弹策略，立即夺回出牌权，避免对手顺势头游。
+  // 队友即将出完（≤2 张）且让牌后正好轮到队友时仍让队友跑，不夺队友出牌权。
+  const nextAfterReport = (mySeat + 1) % 4;
+  const letPartnerFinish =
+    partnerCount <= 2 &&
+    nextAfterReport === partnerSeat &&
+    !finished.includes(partnerSeat) &&
+    !roundPass.includes(partnerSeat) &&
+    minOppCount > 2;
+  if (!letPartnerFinish) {
+    const reportedBomb = reportedBombBeat(hand, prev, level, mySeat, lastPlayBy, handCounts);
+    if (reportedBomb) return reportedBomb;
   }
 
   // 【接队友】对手压了队友的牌（当前是对手出的）且队友快出完（≤6 张）→ 能压必压，帮队友接回出牌权
