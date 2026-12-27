@@ -548,6 +548,32 @@ function aiFollow(
   // 下家（左手边，即将接我出牌/让牌的对手）手牌数：快出完时必须拦截，不能放行
   const nextOppCount = handCounts[(mySeat + 1) % 4];
 
+  // 【对手级牌必须用王压回出牌权】级牌单/对（key=16）除王外无普通牌可压；
+  // 面对对手时默认出王压回（小王优先于大王，对子用同小王对/同大王对），
+  // 不被下方「保留王」策略分支否决。队友即将出完（≤2 张）且下家正是队友时让牌给队友。
+  if (
+    lastPlayBy !== mySeat && !isMyTeamLast &&
+    ((prev.type === 'SINGLE' && prev.key === 16) || (prev.type === 'PAIR' && prev.key === 16))
+  ) {
+    const nextAfterAI = (mySeat + 1) % 4;
+    const letPartner =
+      partnerCount <= 2 &&
+      nextAfterAI === partnerSeat &&
+      !finished.includes(partnerSeat) &&
+      !roundPass.includes(partnerSeat);
+    if (!letPartner) {
+      const jokers = hand.filter((c) => c.k !== undefined);
+      const need = prev.type === 'SINGLE' ? 1 : 2;
+      const candidates: GCard[][] = [0, 1]
+        .map((k) => jokers.filter((c) => c.k === k).slice(0, need))
+        .filter((cs) => cs.length === need);
+      for (const cards of candidates) {
+        const info = analyzePlay(cards, level);
+        if (info && canBeat(prev, info)) return cards;
+      }
+    }
+  }
+
   // 【接队友】对手压了队友的牌（当前是对手出的）且队友快出完（≤6 张）→ 能压必压，帮队友接回出牌权
   if (!isMyTeamLast && partnerCount <= 6 && minOppCount <= 10) {
     // 智能跟牌（枚举含变牌凑组方案）：变牌逢人配补短板，能压必压
