@@ -13,7 +13,7 @@ import {
 import '../styles/guandan-stage.css';
 import {
   getLearningProfile, recordGameResult,
-  resolveAutoAiDifficulty,
+  resolveAutoAiDifficulty, GD_DIFFICULTY_RANK,
   type GDAIDifficulty,
   type GuandanLearningProfile,
 } from '../engine/guandanLearning';
@@ -40,7 +40,8 @@ import {
   gdSetTributeReturn,
 } from '../engine/guandan/room.ts';
 // M2 核心归一：唯一 AI 决策入口 + 唯一选牌口径 + 共享提示 hook
-import { aiDecide } from '../engine/guandanAI';
+import { aiDecide, getAIConfig } from '../engine/guandanAI';
+import { buildAIDecisionContext } from '../engine/guandan/buildAIDecisionContext';
 import { deriveLastPlayInfo, evaluateSelection, selectionText } from '../engine/guandan/selection.ts';
 import { useGdHint } from './guandan/useGdHint';
 
@@ -55,6 +56,9 @@ export interface GDMove {
   type?: string;          // 牌型名
   cards?: string[];       // 牌面（rank+suit 字符串）
   countAfter: number;     // 出牌后剩余手牌数
+  /** AI 决策理由与职业战术口诀标签（仅 AI 手，供复盘展示） */
+  reason?: string;
+  tactics?: string[];
 }
 export interface GDMatchRecord {
   id: string;
@@ -84,6 +88,16 @@ function saveGDHistory(rec: GDMatchRecord): GDMatchRecord[] {
 function moveCardText(c: GCard): string {
   if (c.k !== undefined) return c.k === 1 ? '大王' : '小王';
   return `${rankName(c.r)}${SUIT_SYMBOL[c.s]}`;
+}
+
+/**
+ * AI 思考延迟：统一由 getAIConfig().thinkDelay（500~1200ms）归一化到 520~899ms，
+ * 既保留「难度越高思考越快」的梯度，又与既有 E2E 冻结定时器区间（520~899ms）完全兼容。
+ */
+function aiThinkDelayMs(difficulty: GDAIDifficulty): number {
+  const thinkDelay = getAIConfig(difficulty).thinkDelay;
+  const base = 520 + Math.round(((thinkDelay - 500) / 700) * 300);
+  return Math.min(899, Math.max(520, base + Math.floor(Math.random() * 80)));
 }
 
 // 唯一 AI 决策入口为 engine/guandanAI.ts 的 aiDecide（M2 / D2：四档 + evalParams 注入），
@@ -180,18 +194,21 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
   const levelBeforeRef = useRef(2);
 
   // ===== AI 难度与自适应学习 =====
-  const [aiDifficulty] = useState<GDAIDifficulty | 'auto'>(() => (gdLocalTestConfig().master ? 'master' : 'auto'));
+  const testHook = gdLocalTestConfig();
+  const [aiDifficulty, setAiDifficulty] = useState<GDAIDifficulty | 'auto'>(() => (testHook.master ? 'master' : 'auto'));
   const [learningProfile, setLearningProfile] = useState<GuandanLearningProfile | null>(null);
   const firstPlayTypeRef = useRef<PlayType | null>(null);
   const bombsUsedRef = useRef(0);
 
-  // 加载学习档案
+  // 加载学习档案（?test=1 测试实例隔离学习档案，保证双端同源确定性）
   useEffect(() => {
+    if (testHook.enabled) { setLearningProfile(null); return; }
     setLearningProfile(getLearningProfile());
-  }, []);
+  }, [testHook.enabled]);
 
-  // 解析当前实际 AI 难度（auto 模式下根据 ELO 动态匹配）
+  // 解析当前实际 AI 难度（?test=1 强制 master；auto 模式下根据 ELO 动态匹配）
   const actualDifficulty: GDAIDifficulty = (() => {
+    if (testHook.enabled) return 'master';
     if (aiDifficulty !== 'auto') return aiDifficulty;
     if (!learningProfile) return 'medium';
     return resolveAutoAiDifficulty(learningProfile.playerElo, learningProfile.winStreak);
@@ -386,7 +403,7 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
    * 回合推进 / 接风 / 结算 / 打 A / 进贡一律由 room.ts 的 gdApplyTurn 决定，
    * 与联机、服务端完全一致。这里只保留 UI 侧唯一的副作用：牌局逐步记录。
    */
-  const dispatchTurn = useCallback((player: number, play: GCard[] | null) => {
+  const dispatchTurn = useCallback((player: number, play: GCard[] | null, meta?: { reason?: string; tactics?: string[] }) => {
     const st = game;
     if (!st || st.phase !== 'playing') return;
     // 与旧 commitTurn 的安全分支一致：已出完的座位不产生牌局记录，
@@ -398,9 +415,15 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
           round: st.roundId, player, action: 'play',
           type: analyzePlay(play, st.level)?.type,
           cards: play.map(moveCardText), countAfter,
+          ...(meta?.reason ? { reason: meta.reason } : {}),
+          ...(meta?.tactics && meta.tactics.length ? { tactics: [...meta.tactics] } : {}),
         });
       } else {
-        recordRef.current.push({ round: st.roundId, player, action: 'pass', countAfter: st.hands[player].length });
+        recordRef.current.push({
+          round: st.roundId, player, action: 'pass', countAfter: st.hands[player].length,
+          ...(meta?.reason ? { reason: meta.reason } : {}),
+          ...(meta?.tactics && meta.tactics.length ? { tactics: [...meta.tactics] } : {}),
+        });
       }
     }
     setGame((prev) => (prev ? gdApplyTurn(prev, player, play) : prev));
@@ -663,28 +686,21 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
       return;
     }
     timerRef.current = setTimeout(() => {
-      // M2 / D2：唯一 AI 决策入口 aiDecide。四档难度由 auto/ELO 解析，
-      // 学习档案 evalParams 经 configOverride 注入（只覆盖评估权重，不动难度梯度/失误概率）。
-      const decision = aiDecide({
-        hand: game.hands[p],
-        level: game.level,
-        mySeat: p,
-        lastPlay: game.lastPlay,
-        lastPlayBy: game.lastPlayBy,
-        handCounts: game.hands.map((h) => h.length),
-        finished: game.finished,
-        roundPass: game.roundPass,
+      // M4：三端统一 buildAIDecisionContext 组装（含历史/记牌/进贡上下文/capability），
+      // 学习档案 evalParams 仅覆盖评估权重，不动难度梯度、失误概率与能力位。
+      const decision = aiDecide(buildAIDecisionContext(game, p, {
         difficulty: actualDifficulty,
-        // 测试实例必须走难度档位原生的 master 配置；默认学习档案权重是 medium，会污染双端一致性。
-        configOverride: gdLocalTestConfig().enabled ? undefined : learningProfile?.evalParams,
-      });
+        // 测试实例隔离学习档案，走四档原生配置，保双端同源确定性。
+        configOverride: testHook.enabled ? undefined : learningProfile?.evalParams,
+        proTactics: true,
+      }));
       // 统计 AI 使用炸弹次数（用于学习档案）
       if (decision.play && decision.play.length >= 4) {
         const ranks = new Set(decision.play.map(c => c.k !== undefined ? 99 : c.r));
         if (ranks.size === 1) bombsUsedRef.current++;
       }
-      dispatchTurn(p, decision.play);
-    }, 520 + Math.floor(Math.random() * 380));
+      dispatchTurn(p, decision.play, { reason: decision.reason, tactics: decision.tactics });
+    }, aiThinkDelayMs(actualDifficulty));
     return () => {
       if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
     };
@@ -995,6 +1011,29 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
                 {exitLabel}
               </button>
             </div>
+            {/* 单机四档手动难度选择器（?test=1 测试实例强制 master，不显示） */}
+            {!testHook.enabled && (
+              <div className="gd-difficulty-picker" role="group" aria-label="AI 难度">
+                <span className="gd-difficulty-title">AI 难度 · {GD_DIFFICULTY_RANK[actualDifficulty].label}</span>
+                <div className="gd-difficulty-row">
+                  <button
+                    className={`gd-difficulty-btn ${aiDifficulty === 'auto' ? 'active' : ''}`}
+                    onClick={() => setAiDifficulty('auto')}
+                    aria-pressed={aiDifficulty === 'auto'}
+                    title="根据 ELO 与连胜自动匹配"
+                  >自适应</button>
+                  {(['easy', 'medium', 'hard', 'master'] as GDAIDifficulty[]).map((d) => (
+                    <button
+                      key={d}
+                      className={`gd-difficulty-btn ${aiDifficulty === d ? 'active' : ''}`}
+                      onClick={() => setAiDifficulty(d)}
+                      aria-pressed={aiDifficulty === d}
+                      title={GD_DIFFICULTY_RANK[d].description}
+                    >{GD_DIFFICULTY_RANK[d].label}</button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="gd-menu-hint">点击棋盘任意位置关闭面板</div>
           </div>
         </>
@@ -1005,6 +1044,12 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
         <span className="gd-info" title="红桃级牌可按点数替代同点牌组成牌型（王与级牌规则见规则速查）">🃏 变牌 <b className="gd-wild-gold">红桃{levelName}</b></span>
         <span className="gd-info">我方 <b>{myTeamCount}</b> 张</span>
         <span className="gd-info">对方 <b>{oppTeamCount}</b> 张</span>
+        <span className="gd-info gd-hud-ai" title={`AI 段位 ${GD_DIFFICULTY_RANK[actualDifficulty].label} · ELO ${learningProfile?.playerElo ?? 1200} · ${learningProfile?.winStreak ?? 0} 连胜`}>
+          🤖 <b>{GD_DIFFICULTY_RANK[actualDifficulty].label}</b>
+          {!testHook.enabled && learningProfile && (
+            <> · ELO <b>{learningProfile.playerElo}</b> · {learningProfile.winStreak} 连胜</>
+          )}
+        </span>
       </div>
       {game.gongMessage && <div className="gd-gong-bar">{game.gongMessage}</div>}
 
@@ -1288,6 +1333,8 @@ export function GuandanGame({ onExit }: { onExit?: () => void }) {
               moves={recordRef.current}
               seatNames={NAMES}
               profile={learningProfile}
+              aiDifficultyLabel={testHook.enabled ? '大师级（测试）' : `${GD_DIFFICULTY_RANK[actualDifficulty].label}${aiDifficulty === 'auto' ? ' · 自适应' : ''}`}
+              rankLabel={GD_DIFFICULTY_RANK[actualDifficulty].label}
               nextLabel="开始下一局"
               tributePreview={gdTributePreview(game.tributePlan, NAMES)}
               onNext={() => startNew(game.level, game.aStrikes || 0, game.tributePlan, game.finished[0])}

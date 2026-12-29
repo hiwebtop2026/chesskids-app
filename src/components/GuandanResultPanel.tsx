@@ -22,6 +22,9 @@ export interface GDMoveLite {
   type?: string;
   cards?: string[];
   countAfter: number;
+  /** AI 决策理由与职业口诀标签 */
+  reason?: string;
+  tactics?: string[];
 }
 
 interface Props {
@@ -35,6 +38,9 @@ interface Props {
   moves: GDMoveLite[];
   seatNames: string[];
   profile?: { playerElo: number; winStreak: number; bestStreak: number } | null;
+  /** 实际 AI 档位与段位（可玩性可见化） */
+  aiDifficultyLabel?: string;
+  rankLabel?: string;
   onNext?: () => void;
   nextDisabled?: boolean;
   nextLabel?: string;
@@ -48,6 +54,7 @@ const RANK_TITLES = ['🏆 头游', '二游', '三游', '末游'];
 
 export function GuandanResultPanel({
   resultText, level, levelBefore, win, order, moves, seatNames, profile,
+  aiDifficultyLabel, rankLabel,
   onNext, nextDisabled, nextLabel = '开始下一局', hint, tributePreview,
 }: Props) {
   // 升级级数：打 A 时可能回落（负数），单独标注
@@ -72,11 +79,13 @@ export function GuandanResultPanel({
         <div className="gd-result-tribute">{tributePreview}</div>
       )}
 
-      {profile && (
+      {(profile || aiDifficultyLabel || rankLabel) && (
         <div className="gd-result-stats">
-          <span>ELO <b>{profile.playerElo}</b></span>
-          <span>当前连胜 <b>{profile.winStreak}</b></span>
-          <span>最高连胜 <b>{profile.bestStreak}</b></span>
+          {aiDifficultyLabel && <span>AI 档位 <b>{aiDifficultyLabel}</b></span>}
+          {rankLabel && <span>段位 <b>{rankLabel}</b></span>}
+          {profile && <span>ELO <b>{profile.playerElo}</b></span>}
+          {profile && <span>当前连胜 <b>{profile.winStreak}</b></span>}
+          {profile && <span>最高连胜 <b>{profile.bestStreak}</b></span>}
         </div>
       )}
 
@@ -104,6 +113,12 @@ export function GuandanResultPanel({
                 {m.action === 'pass'
                   ? ' 不出'
                   : ` ${m.type ? (GD_TYPE_LABEL[m.type as keyof typeof GD_TYPE_LABEL] ?? m.type) : ''}${m.cards && m.cards.length ? `[${m.cards.join(' ')}]` : ''} → 剩 ${m.countAfter} 张`}
+                {(m.reason || (m.tactics && m.tactics.length > 0)) && (
+                  <span className="gd-review-ai-meta">
+                    {m.reason && <span className="gd-review-reason">{m.reason}</span>}
+                    {(m.tactics ?? []).map((t) => <span key={t} className="gd-tactic-tag">{t}</span>)}
+                  </span>
+                )}
               </span>
             ))}
           </div>
