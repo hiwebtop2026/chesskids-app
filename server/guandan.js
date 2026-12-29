@@ -15,6 +15,7 @@ import {
 } from '../src/engine/guandan/room.ts';
 import { analyzePlay, canBeat, cardVal } from '../src/engine/guandan/core.ts';
 import { aiDecide, generateAINames } from '../src/engine/guandanAI.ts';
+import { buildAIDecisionContext } from '../src/engine/guandan/buildAIDecisionContext.ts';
 
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_IDLE_MS = 30 * 60 * 1000;      // 等待中房间无活动 30 分钟回收
@@ -337,17 +338,10 @@ function autoMove(room, seat, difficulty) {
   if (hand.length === 0) return;
   let play = null;
   try {
-    const res = aiDecide({
-      hand,
-      level: st.level,
-      mySeat: seat,
-      lastPlay: st.lastPlay,
-      lastPlayBy: st.lastPlayBy,
-      handCounts: st.hands.map((h) => h.length),
-      finished: st.finished,
-      roundPass: st.roundPass,
+    const res = aiDecide(buildAIDecisionContext(st, seat, {
       difficulty: difficulty || room.difficulty,
-    });
+      proTactics: true,
+    }));
     play = Array.isArray(res.play) && res.play.length > 0 ? res.play : null;
   } catch {
     play = null;

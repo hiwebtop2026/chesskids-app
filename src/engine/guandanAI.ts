@@ -14,8 +14,40 @@
 import {
   type GCard, type PlayInfo,
   cardVal, isWild, levelRank, groupByR, groupHand,
-  analyzePlay, canBeat, bombCandidates, allBeats,
+  analyzePlay, canBeat, bombCandidates, bombCandidatesFull, allBeats,
 } from './guandan/core.ts';
+import {
+  type AICapability, type AIPlayStyle, type GDPlayRecord, type GDTributeContext,
+  type PlayedCounts, type ThreatSnapshot, type FollowIntent,
+  NO_CAPABILITY, getAICapability, assessThreat, countPlayedCards,
+  scoreEndgameTable, generateLeadCandidates, chooseProLead,
+  decideFollowIntent, pickFeedBeat, pickTopBeat,
+  decideBombBudget, scoreWildUsage, searchEndgameLead, pushTactic,
+} from './guandan/tactics.ts';
+
+export {
+  type AICapability, type AIPlayStyle, type GDPlayRecord, type GDTributeContext,
+  type PlayedCounts, type ThreatSnapshot, getAICapability,
+} from './guandan/tactics.ts';
+
+/** 职业战术运行上下文：仅 aiDecide 内部构造；proTactics 未启用时为 undefined，走完全等价 legacy 路径 */
+interface ProContext {
+  cap: AICapability;
+  tags: string[];
+  threat: ThreatSnapshot;
+  played: PlayedCounts;
+  tribute?: GDTributeContext;
+  style: AIPlayStyle;
+  mySeat: number;
+  handCounts: number[];
+  finished: number[];
+  roundPass: number[];
+}
+
+/** AI 侧炸弹候选：真实对局统一用完整牌组（修复 5/6 炸 4 张截断），legacy 路径保旧黄金 */
+function aiBombCandidates(hand: GCard[], level: number, pro: boolean) {
+  return pro ? bombCandidatesFull(hand, level) : bombCandidates(hand, level);
+}
 
 // ================================================================
 // 炸弹候选比牌口径
@@ -57,6 +89,8 @@ function pickSmartBeat(
   level: number,
   pressure: boolean,
   avoidSize = 0, // 下家报牌张数：压制时避免出同张数牌型（防止直接送下家过）
+  proCtx?: ProContext,
+  intent?: FollowIntent,
 ): GCard[] | null {
   const beats = allBeats(hand, prev, level);
   if (beats.length === 0) return null;
@@ -65,6 +99,45 @@ function pickSmartBeat(
     return info && info.type !== 'BOMB' && info.type !== 'ROCKET' && info.type !== 'STRAIGHT_FLUSH';
   });
   if (sameType.length === 0) return null; // 只有炸弹能压 → 交给炸弹决策
+
+  // ===== 职业战术：意图化跟牌（仅 proTactics 且 capability 允许） =====
+  if (proCtx && proCtx.cap.topCard && intent) {
+    if (intent === 'let') {
+      pushTactic(proCtx.tags, '让牌给对家');
+      return null;
+    }
+    if (intent === 'feed') {
+      const feed = pickFeedBeat(sameType, proCtx.threat.partnerCount, level);
+      if (feed) {
+        pushTactic(proCtx.tags, '送对家');
+        return feed;
+      }
+    }
+    if (intent === 'top') {
+      // 顶大不顶小：残局（≤10 张）对手中等单张领跑时，手握王直接用小王/大王顶死；
+      // 中盘不提前消耗王压 9~K
+      if (hand.length <= 10 && prev.type === 'SINGLE' && prev.key >= 8 && prev.key <= 13) {
+        const joker = sameType.filter((cs) => cs.length === 1 && cs[0].k !== undefined)
+          .sort((a, b) => (a[0].k ?? 9) - (b[0].k ?? 9))[0]; // 小王(k=1)优先于大王(k=0)
+        if (joker) {
+          pushTactic(proCtx.tags, '顶大不顶小');
+          return joker;
+        }
+      }
+      const top = pickTopBeat(sameType, level, proCtx.played, false);
+      if (top) {
+        pushTactic(proCtx.tags, '顶牌控下家');
+        return top;
+      }
+    }
+    if (intent === 'card' && prev.type === 'SINGLE' && proCtx.threat.nextOppCount <= 10) {
+      const top = pickTopBeat(sameType, level, proCtx.played, proCtx.cap.fullCardCounting);
+      if (top) {
+        pushTactic(proCtx.tags, '打上家');
+        return top;
+      }
+    }
+  }
   if (pressure) {
     // 下家报 1 张（即将脱手）且我压单张 → 用最大单张压死，绝不给下家接牌机会（职业打法）
     if (avoidSize === 1 && prev.type === 'SINGLE') {
@@ -265,11 +338,14 @@ function aiLead(
   _partnerHandCount: number,
   partnerHeadStart: boolean, // 队友是否头游（已出完）
   nextOppCount: number = 27, // 下家（左手边对手）手牌数：报牌后用于防守避让
+  proCtx?: ProContext,
 ): GCard[] {
-  const groups = groupHand(hand, level);
-  const byRank = groupByR(hand);
-
-  // 【下家防守】下家报牌（≤10 张）→ 避免出"下家剩余张数"的牌型（防止下家一次脱手过）
+  // 一手能走完永远优先（各档统一，且早于残局张数表 / 进贡模板）
+  const whole = analyzePlay(hand, level);
+  if (whole) {
+    if (proCtx) pushTactic(proCtx.tags, '一手收官');
+    return hand;
+  }
   const avoidLen = nextOppCount >= 1 && nextOppCount <= 10 ? nextOppCount : 0;
   const pickAvoiding = (pairsIn: GCard[][], triplesIn: GCard[][], singlesIn: GCard[]): GCard[] | null => {
     if (avoidLen === 0) return null;
@@ -284,6 +360,114 @@ function aiLead(
     }
     return null;
   };
+
+  // ===== 职业战术首攻（仅 proTactics 且 capability 允许；P0 报牌必拦在跟牌侧不受影响） =====
+  if (proCtx) {
+    // medium 下家报 1/2/3 张时切牌型避让生效（早于残局张数表，避免被模板覆盖）
+    if (proCtx.cap.basicAvoidance && !proCtx.cap.topCard && avoidLen >= 1 && avoidLen <= 3) {
+      const byRankEarly = groupByR(hand);
+      const pairsE: GCard[][] = [];
+      const triplesE: GCard[][] = [];
+      const singlesE: GCard[] = [];
+      for (const g of byRankEarly.values()) {
+        if (!g.every((c) => c.k === undefined) || isWild(g[0], level)) continue;
+        if (g.length >= 3) triplesE.push(g.slice(0, 3));
+        if (g.length >= 2) pairsE.push(g.slice(0, 2));
+        if (g.length === 1) singlesE.push(g[0]);
+      }
+      pairsE.sort((a, b) => cardVal(a[0], level) - cardVal(b[0], level));
+      triplesE.sort((a, b) => cardVal(a[0], level) - cardVal(b[0], level));
+      singlesE.sort((a, b) => cardVal(a, level) - cardVal(b, level));
+      const avoiding = pickAvoiding(pairsE, triplesE, singlesE);
+      if (avoiding) return avoiding;
+    }
+    const partnerSeat = proCtx.mySeat ^ 2;
+    const partnerAlive = partnerSeat >= 0
+      && !proCtx.finished.includes(partnerSeat)
+      && !proCtx.roundPass.includes(partnerSeat);
+    const singles = [...hand].filter((c) => c.k === undefined)
+      .sort((a, b) => cardVal(a, level) - cardVal(b, level));
+
+    // 送对家：队友报牌只剩 1–3 张时出最小单张送其接回，不抢权、不浪费炸弹
+    if (proCtx.cap.topCard && partnerAlive && proCtx.threat.partnerCount <= 3 && singles.length > 0) {
+      const small = singles.find((c) => cardVal(c, level) <= 6) ?? singles[0];
+      pushTactic(proCtx.tags, '送对家');
+      return [small];
+    }
+    // 防双下：对手两人合计 ≤8 张时先出大单张控轮次，不送对子/炸弹
+    const oppSeats = partnerSeat >= 0 ? [(partnerSeat + 1) % 4, (partnerSeat + 3) % 4] : [1, 3];
+    const oppSum = oppSeats.reduce((s, seat) => s + (proCtx.handCounts[seat] ?? 27), 0);
+    if (proCtx.cap.topCard && oppSum <= 8 && singles.length > 0) {
+      const top = [...singles].sort((a, b) => cardVal(b, level) - cardVal(a, level))[0];
+      if (cardVal(top, level) >= 16) {
+        pushTactic(proCtx.tags, '防双下顶单');
+        return [top];
+      }
+    }
+    // 进贡后 / 手握红桃级牌变牌：仅临近脱手（≤10 张）时单出变牌（级牌单 key=16）控场；
+    // 中盘 ≥11 张不提前消耗逢人配，避免胜率拖累
+    if (proCtx.cap.tributeTemplates && hand.length >= 8 && hand.length <= 10) {
+      const wild = hand.find((c) => isWild(c, level));
+      if (wild) {
+        pushTactic(proCtx.tags, proCtx.tribute ? '进贡变牌控场' : '变牌控场');
+        return [wild];
+      }
+    }
+    // 收口校准：残局模板仅在「己方接近脱手（≤8）」或「对手报牌且己方 ≤10」时启用，
+    // 避免中盘过拟合触发；全部口诀标签与能力位保持不变
+    const endgameWindow = hand.length <= 8 || (proCtx.threat.opponentReported && hand.length <= 10);
+    // master 收官有限深度搜索（确定性节点预算）
+    if (proCtx.cap.endgameSearch && endgameWindow) {
+      const found = searchEndgameLead(hand, level, proCtx.threat);
+      if (found) {
+        pushTactic(proCtx.tags, found.tag);
+        return found.cards;
+      }
+    }
+    // 残局张数表：逢五出对 / 逢六出三 / 七八出夯 / 九一十二（避开下家报牌张数）
+    if (proCtx.cap.endgameTable && endgameWindow) {
+      const table = scoreEndgameTable(generateLeadCandidates(hand, level), hand.length, level, proCtx.cap);
+      const avoidNext = nextOppCount >= 2 && nextOppCount <= 4;
+      if (table && !(avoidNext && table.cards.length === nextOppCount)) {
+        pushTactic(proCtx.tags, table.tag);
+        if (nextOppCount >= 1 && nextOppCount <= 10 && table.cards.length !== nextOppCount) {
+          pushTactic(proCtx.tags, '炸后避下家张数');
+        }
+        return table.cards;
+      }
+      if (avoidNext && singles.length > 0) {
+        pushTactic(proCtx.tags, '卡牌避张数');
+        return [singles[0]];
+      }
+    }
+    // 进贡后先手模板（master）
+    if (proCtx.cap.tributeTemplates && proCtx.tribute) {
+      const pick = chooseProLead(hand, level, { ...proCtx.cap, endgameTable: false, topCard: false },
+        proCtx.threat, proCtx.played, proCtx.tribute, proCtx.style, []);
+      if (pick.cards.length > 0) {
+        for (const t of pick.tags) pushTactic(proCtx.tags, t);
+        return pick.cards;
+      }
+    }
+  }
+  const groups = groupHand(hand, level);
+  const byRank = groupByR(hand);
+  // 职业首攻模板（有鬼打一张 / 无鬼打一夯 / 消孤单 / 情况不明对子先行）
+  // 中盘（>10 张）职业首攻模板收窄至「对手报牌 / 进贡上下文」，
+  // 保留全部口诀标签但避免中盘过拟合出最小单/整夯送分
+  if (proCtx && (proCtx.cap.topCard || proCtx.cap.basicAvoidance)
+      && hand.length > 10 && hand.length <= 12 && proCtx.threat.opponentReported
+      && proCtx.cap.endgameSearch) {
+    const smallest = [...hand].sort((a, b) => cardVal(a, level) - cardVal(b, level))[0];
+    if (smallest) {
+      const pick = chooseProLead(hand, level, proCtx.cap, proCtx.threat, proCtx.played,
+        proCtx.tribute, proCtx.style, [smallest]);
+      for (const t of pick.tags) pushTactic(proCtx.tags, t);
+      return pick.cards;
+    }
+  }
+
+  // 【下家防守】下家报牌（≤10 张）→ 避免出"下家剩余张数"的牌型（防止下家一次脱手过）
 
   // 【冲刺】自己快出完（≤5 张）：能整组脱手就整组（炸弹/王炸/同花顺/顺子/三张/对子），绝不拆炸弹
   if (hand.length <= 5) {
@@ -334,7 +518,11 @@ function aiLead(
       if (safe.length > 0) comboGroups = safe;
     }
     if (comboGroups.length > 0) {
-      comboGroups.sort((a, b) => cardVal(a.cards[0], level) - cardVal(b.cards[0], level));
+      // 职业口径：队友头游后自己冲刺，出「最长 / 最不易被压」组合，保留回手控张
+      comboGroups.sort(proCtx
+        ? (a, b) => b.cards.length - a.cards.length || cardVal(b.cards[0], level) - cardVal(a.cards[0], level)
+        : (a, b) => cardVal(a.cards[0], level) - cardVal(b.cards[0], level));
+      if (proCtx) pushTactic(proCtx.tags, '长套冲二游');
       return comboGroups[0].cards;
     }
   }
@@ -383,7 +571,11 @@ function aiLead(
       if (safe.length > 0) comboGroups = safe;
     }
     if (comboGroups.length > 0) {
-      comboGroups.sort((a, b) => cardVal(a.cards[0], level) - cardVal(b.cards[0], level));
+      // 职业口径：主攻出「最长 / 最不易被压」组合，留有回手控张（冲刺分支仍出最大）
+      comboGroups.sort(proCtx
+        ? (a, b) => b.cards.length - a.cards.length || cardVal(b.cards[0], level) - cardVal(a.cards[0], level)
+        : (a, b) => cardVal(a.cards[0], level) - cardVal(b.cards[0], level));
+      if (proCtx) pushTactic(proCtx.tags, '长套主攻');
       return comboGroups[0].cards;
     }
   }
@@ -441,6 +633,8 @@ function reportedBombBeat(
   mySeat: number,
   lastPlayBy: number,
   handCounts: number[],
+  pro: boolean,
+  proCtx?: ProContext,
 ): GCard[] | null {
   const partnerSeat = mySeat ^ 2;
   if (lastPlayBy === mySeat || lastPlayBy === partnerSeat) return null;
@@ -448,8 +642,13 @@ function reportedBombBeat(
   const oppSeats = [(mySeat + 1) % 4, (mySeat + 3) % 4];
   const reported = oppSeats.some((s) => handCounts[s] >= 1 && handCounts[s] <= 10);
   if (!reported) return null;
-  for (const b of bombCandidates(hand, level)) {
-    if (bombBeatInfo(b.cards, level, prev)) return b.cards;
+  const bombs = aiBombCandidates(hand, level, pro);
+  // 小火在前：完整牌组 ascending 已按 4 炸 → 5/6 炸 → 同花顺 → 王炸排序
+  for (const b of bombs) {
+    if (bombBeatInfo(b.cards, level, prev)) {
+      if (proCtx) pushTactic(proCtx.tags, '报牌必拦');
+      return b.cards;
+    }
   }
   return null;
 }
@@ -467,14 +666,16 @@ function decideBomb(
   role: AIRole,
   config: ReturnType<typeof getAIConfig>,
   headSeat: number,
+  pro: boolean,
+  proCtx?: ProContext,
 ): GCard[] | null {
-  const bombs = bombCandidates(hand, level);
+  const bombs = aiBombCandidates(hand, level, pro);
   if (bombs.length === 0) return null;
 
   const isMyTeamLast = (lastPlayBy === (mySeat ^ 2));
   const partnerSeat = mySeat ^ 2;
 
-  // 队友刚出的牌 → 绝对不炸队友
+  // 队友刚出的牌 → 绝对不炸队友（P0 T00）
   if (isMyTeamLast) return null;
 
   // 对手座位（两个）
@@ -484,6 +685,38 @@ function decideBomb(
   const opp2Count = handCounts[opp2Seat];
   const minOppCount = Math.min(opp1Count, opp2Count);
   const partnerCount = handCounts[partnerSeat];
+
+  // ===== 职业炸弹节奏（仅 proTactics 且 capability.bombBudget；P0 T03 已在 aiFollow 前置） =====
+  // 对手出大王/王炸压轴且未到档位必炸阈值时，沿用既有稳健口径不硬炸
+  const preserveAgainstTopKing = prev.key >= 18 && minOppCount > config.mustBombThreshold;
+  if (proCtx && proCtx.cap.bombBudget && !preserveAgainstTopKing) {
+    const budget = decideBombBudget(hand, level, proCtx.threat, proCtx.cap, minOppCount, prev.key);
+    if (!budget.allowBomb) {
+      if (budget.tag) pushTactic(proCtx.tags, budget.tag);
+      return null;
+    }
+    // 保留底炸 / 王炸：手牌几乎全是炸弹时必须用炸，否则对手未报牌且仅剩 1 个炸时保留
+    const bombOnly = hand.length <= bombs[0].n + 1;
+    if (!bombOnly && bombs.length <= budget.reserve && !proCtx.threat.opponentReported && minOppCount > 5) {
+      pushTactic(proCtx.tags, '保留底炸');
+      return null;
+    }
+    const usable = bombs.filter((b) => {
+      if (!bombBeatInfo(b.cards, level, prev)) return false;
+      if (!bombOnly && !budget.allowTopBomb && (b.kind === 1 || b.kind === 2)) return false;
+      return true;
+    });
+    if (usable.length > 0) {
+      // 小火在前：最小够用炸；同价时配牌首选配大牌
+      const best = [...usable].sort((a, b) =>
+        a.n - b.n || a.kind - b.kind || a.key - b.key ||
+        scoreWildUsage(b.cards, level) - scoreWildUsage(a.cards, level))[0];
+      if (budget.tag) pushTactic(proCtx.tags, budget.tag);
+      if (best.kind === 0) pushTactic(proCtx.tags, '小火在前');
+      return best.cards;
+    }
+    return null;
+  }
 
   // 【实战·炸弹多早炸】炸弹 ≥3 且对手牌不多（≤15）→ 主动用炸弹抢出牌权
   if (bombs.length >= 3 && minOppCount <= 15) {
@@ -569,6 +802,8 @@ function aiFollow(
   headSeat: number,
   finished: number[] = [],
   roundPass: number[] = [],
+  pro: boolean = false,
+  proCtx?: ProContext,
 ): GCard[] | null {
   const isMyTeamLast = (lastPlayBy === (mySeat ^ 2));
 
@@ -603,7 +838,10 @@ function aiFollow(
         .filter((cs) => cs.length === need);
       for (const cards of candidates) {
         const info = analyzePlay(cards, level);
-        if (info && canBeat(prev, info)) return cards;
+        if (info && canBeat(prev, info)) {
+          if (proCtx) pushTactic(proCtx.tags, '小王压级牌');
+          return cards;
+        }
       }
     }
   }
@@ -619,19 +857,25 @@ function aiFollow(
     !roundPass.includes(partnerSeat) &&
     minOppCount > 2;
   if (!letPartnerFinish) {
-    const reportedBomb = reportedBombBeat(hand, prev, level, mySeat, lastPlayBy, handCounts);
+    const reportedBomb = reportedBombBeat(hand, prev, level, mySeat, lastPlayBy, handCounts, pro, proCtx);
     if (reportedBomb) return reportedBomb;
   }
 
   // 【接队友】对手压了队友的牌（当前是对手出的）且队友快出完（≤6 张）→ 能压必压，帮队友接回出牌权
   if (!isMyTeamLast && partnerCount <= 6 && minOppCount <= 10) {
     // 智能跟牌（枚举含变牌凑组方案）：变牌逢人配补短板，能压必压
-    const beat = pickSmartBeat(hand, prev, level, true);
-    if (beat) return beat;
+    const beat = pickSmartBeat(hand, prev, level, true, 0, proCtx, proCtx ? 'card' : undefined);
+    if (beat) {
+      if (proCtx) pushTactic(proCtx.tags, '接对家');
+      return beat;
+    }
     // 普通牌压不了 → 队友只剩 ≤3 张、对手也少 → 敢用小炸弹接回
     if (partnerCount <= 3 && minOppCount <= 4) {
-      for (const b of bombCandidates(hand, level)) {
-        if (bombBeatInfo(b.cards, level, prev) && b.kind === 0 && b.n <= 5) return b.cards;
+      for (const b of aiBombCandidates(hand, level, pro)) {
+        if (bombBeatInfo(b.cards, level, prev) && b.kind === 0 && b.n <= 5) {
+          if (proCtx) pushTactic(proCtx.tags, '接对家');
+          return b.cards;
+        }
       }
     }
     return null;
@@ -650,10 +894,14 @@ function aiFollow(
   const avoidSize = (nextSeat !== partnerSeat && nextOppCount >= 1 && nextOppCount <= 10)
     ? nextOppCount
     : 0;
-  const beat = pickSmartBeat(hand, prev, level, pressure, avoidSize);
+  // 职业跟牌意图（top/card/feed/let/save）：仅在 topCard 能力开启时介入
+  const intent = proCtx && proCtx.cap.topCard
+    ? decideFollowIntent(mySeat, hand.length, proCtx.threat, prev).intent
+    : undefined;
+  const beat = pickSmartBeat(hand, prev, level, pressure, avoidSize, proCtx, intent);
   if (!beat) {
     // 没普通牌可大 → 考虑炸弹
-    return decideBomb(hand, prev, level, mySeat, lastPlayBy, handCounts, role, config, headSeat);
+    return decideBomb(hand, prev, level, mySeat, lastPlayBy, handCounts, role, config, headSeat, pro, proCtx);
   }
 
   const beatInfo = analyzePlay(beat, level);
@@ -684,7 +932,7 @@ function aiFollow(
     // 用王/大牌单压 → 尽量不出，留给关键时候
     if (beat.length === 1 && beat[0].k !== undefined) {
       if (hand.length > 8 && minOppCount > 10) {
-        const bomb = decideBomb(hand, prev, level, mySeat, lastPlayBy, handCounts, role, config, headSeat);
+        const bomb = decideBomb(hand, prev, level, mySeat, lastPlayBy, handCounts, role, config, headSeat, pro, proCtx);
         if (bomb) return bomb;
         return null;
       }
@@ -711,7 +959,7 @@ function aiFollow(
     // 用王压的情况：谨慎
     if (beat.length === 1 && beat[0].k !== undefined && hand.length > 15 && minOppCount > 12) {
       // 看看有没有炸弹能替代
-      const bomb = decideBomb(hand, prev, level, mySeat, lastPlayBy, handCounts, role, config, headSeat);
+      const bomb = decideBomb(hand, prev, level, mySeat, lastPlayBy, handCounts, role, config, headSeat, pro, proCtx);
       if (bomb) return bomb;
       return null;
     }
@@ -720,7 +968,7 @@ function aiFollow(
   // 普通型：综合判断
   if (beat.length === 1 && beat[0].k !== undefined) {
     if (hand.length > 8 && minOppCount > 10) {
-      const bomb = decideBomb(hand, prev, level, mySeat, lastPlayBy, handCounts, role, config, headSeat);
+      const bomb = decideBomb(hand, prev, level, mySeat, lastPlayBy, handCounts, role, config, headSeat, pro, proCtx);
       if (bomb) return bomb;
       return null;
     }
@@ -757,12 +1005,26 @@ export interface AIDecisionContext {
    * 只覆盖权重/阈值，不覆盖 difficulty：四档（含 mistakeChance）仍是唯一难度真相。
    */
   configOverride?: Partial<ReturnType<typeof getAIConfig>>;
+  /** 职业战术总开关：仅由 buildAIDecisionContext 在真实对局中置 true；未传保持 legacy 逐字段等价 */
+  proTactics?: boolean;
+  /** 能力位：只由 difficulty 决定，绝不受 configOverride 影响 */
+  capability?: AICapability;
+  /** 已出牌流水（记牌/推牌输入，可选） */
+  history?: readonly GDPlayRecord[];
+  /** 已出牌统计（可选，可由 history 派生） */
+  playedCounts?: PlayedCounts;
+  /** 进贡后上下文（可选） */
+  tributeContext?: GDTributeContext;
+  /** 风格（可选扩展位） */
+  style?: AIPlayStyle;
 }
 
 export interface AIDecisionResult {
   play: GCard[] | null;
   pass: boolean;
   reason: string;
+  /** 命中职业战术标签（仅 proTactics 启用时提供；不改 reason） */
+  tactics?: string[];
 }
 
 export function aiDecide(ctx: AIDecisionContext): AIDecisionResult {
@@ -780,20 +1042,40 @@ export function aiDecide(ctx: AIDecisionContext): AIDecisionResult {
       }
     : base;
 
+  // 职业战术：medium 起按 capability 分层启用（easy 保持 legacy；显式 proTactics 可覆盖）；
+  // 能力位只由 difficulty 决定，不受 configOverride 影响。
+  const pro = ctx.proTactics === true
+    || (ctx.proTactics !== false && difficulty !== 'easy');
+  const cap: AICapability = pro ? (ctx.capability ?? getAICapability(difficulty)) : NO_CAPABILITY;
+  const headSeat = finished.length > 0 ? finished[0] : -1;
+  const proCtx: ProContext | undefined = pro ? {
+    cap,
+    tags: [],
+    threat: assessThreat(mySeat, handCounts, finished, headSeat, lastPlay, level),
+    played: ctx.playedCounts ?? countPlayedCards(ctx.history, level),
+    tribute: ctx.tributeContext,
+    style: ctx.style ?? 'balanced',
+    mySeat,
+    handCounts: [...handCounts],
+    finished: [...finished],
+    roundPass: [...ctx.roundPass],
+  } : undefined;
+  const finishResult = (r: AIDecisionResult): AIDecisionResult =>
+    proCtx && proCtx.tags.length > 0 ? { ...r, tactics: [...proCtx.tags] } : r;
+
   // 已出完 → 不该调用
   if (finished.includes(mySeat)) {
-    return { play: null, pass: true, reason: '已出完' };
+    return finishResult({ play: null, pass: true, reason: '已出完' });
   }
 
   // 评估手牌强度
   const handStrength = evaluateHandStrength(hand, level, config);
 
   // 头游座位
-  const headSeat = finished.length > 0 ? finished[0] : -1;
   const partnerSeat = mySeat ^ 2;
 
   // 确定角色
-  const role = determineAIRole(
+  let role = determineAIRole(
     handStrength,
     mySeat,
     handCounts[partnerSeat],
@@ -801,6 +1083,22 @@ export function aiDecide(ctx: AIDecisionContext): AIDecisionResult {
     config,
     headSeat,
   );
+  // 职业动态角色与 posture（hard 起）：仅在统一 builder 提供完整局面上下文时启用，
+  // 保证直接构造的既有 golden ctx 上 evaluateHandStrength / configOverride 仍是角色唯一真相。
+  const richCtx = ctx.history !== undefined || ctx.playedCounts !== undefined || ctx.tributeContext !== undefined;
+  if (proCtx && cap.dynamicRole && richCtx) {
+    const t = proCtx.threat;
+    if (t.headSeat === partnerSeat || hand.length <= 5) {
+      role = 'aggressive';
+      pushTactic(proCtx.tags, '冲二游');
+    } else if (t.minOppCount <= 3) {
+      role = 'normal';
+      pushTactic(proCtx.tags, '报牌拦截');
+    } else if (t.partnerCount <= 8) {
+      role = 'support';
+      pushTactic(proCtx.tags, '配合对家');
+    }
+  }
 
   // 失误概率（简单难度）
   if (config.mistakeChance > 0 && Math.random() < config.mistakeChance) {
@@ -808,46 +1106,46 @@ export function aiDecide(ctx: AIDecisionContext): AIDecisionResult {
     if (!lastPlay) {
       // 自由出牌时失误：随便出一张最小单张
       const sorted = [...hand].sort((a, b) => cardVal(a, level) - cardVal(b, level));
-      return { play: [sorted[0]], pass: false, reason: '失误(随机)' };
+      return finishResult({ play: [sorted[0]], pass: false, reason: '失误(随机)' });
     }
-    return { play: null, pass: true, reason: '失误(让牌)' };
+    return finishResult({ play: null, pass: true, reason: '失误(让牌)' });
   }
 
   // ===== 自由出牌 =====
   if (!lastPlay) {
     // 下家（左手边）手牌数：报牌后用于防守避让（不出下家张数牌型）
     const nextOppCount = handCounts[(mySeat + 1) % 4];
-    const play = aiLead(hand, level, role, handCounts[partnerSeat], headSeat === partnerSeat, nextOppCount);
+    const play = aiLead(hand, level, role, handCounts[partnerSeat], headSeat === partnerSeat, nextOppCount, proCtx);
     // 出口不变量（防御纵深）：根因已在 aiLead 候选侧修复；万一未来新增候选分支越界，
     // 绝不把「不成牌型」的组合交给 gdApplyTurn。首攻不能 pass，退到最小单张（SINGLE 恒合法）。
     if (!analyzePlay(play, level)) {
       const smallest = [...hand].sort((a, b) => cardVal(a, level) - cardVal(b, level))[0];
-      return smallest
+      return finishResult(smallest
         ? { play: [smallest], pass: false, reason: `首攻(${role})` }
-        : { play: null, pass: true, reason: '已出完' };
+        : { play: null, pass: true, reason: '已出完' });
     }
-    return { play, pass: false, reason: `首攻(${role})` };
+    return finishResult({ play, pass: false, reason: `首攻(${role})` });
   }
 
   // ===== 跟牌 =====
   const prevInfo = analyzePlay(lastPlay.cards, level);
   if (!prevInfo) {
-    return { play: null, pass: true, reason: '无法识别上家牌型' };
+    return finishResult({ play: null, pass: true, reason: '无法识别上家牌型' });
   }
 
-  const play = aiFollow(hand, prevInfo, level, mySeat, lastPlayBy, handCounts, role, config, headSeat, finished, ctx.roundPass);
+  const play = aiFollow(hand, prevInfo, level, mySeat, lastPlayBy, handCounts, role, config, headSeat, finished, ctx.roundPass, pro, proCtx);
 
   if (play) {
     // 出口不变量（防御纵深）：与 C7 合法性复验同口径；根因已在 decideBomb / aiFollow
     // 候选侧修复，此处仅保证「跟牌必须成牌型且能压上家」，非法候选一律让牌。
     const info = analyzePlay(play, level);
     if (!info || !canBeat(prevInfo, info)) {
-      return { play: null, pass: true, reason: `无法压(${role})` };
+      return finishResult({ play: null, pass: true, reason: `无法压(${role})` });
     }
-    return { play, pass: false, reason: `跟牌(${role}, ${info.type})` };
+    return finishResult({ play, pass: false, reason: `跟牌(${role}, ${info.type})` });
   }
 
-  return { play: null, pass: true, reason: `无法压(${role})` };
+  return finishResult({ play: null, pass: true, reason: `无法压(${role})` });
 }
 
 // ================================================================

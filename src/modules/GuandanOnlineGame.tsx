@@ -28,9 +28,10 @@ import {
 import { deriveLastPlayInfo, evaluateSelection, selectionText } from '../engine/guandan/selection.ts';
 import { useGdHint } from './guandan/useGdHint';
 import {
-  aiDecide, generateAINames,
+  aiDecide, generateAINames, getAIConfig,
   type GDAIDifficulty, type AIPlayer,
 } from '../engine/guandanAI';
+import { buildAIDecisionContext } from '../engine/guandan/buildAIDecisionContext';
 
 // 四人状态机统一从共享引擎导入（客户端 / 服务端共用）
 import {
@@ -1455,24 +1456,13 @@ export const GuandanOnlineGame: React.FC<{ autoJoinRoom?: string | null; onExit?
     if (game.finished.includes(currentSeat)) return;
 
     // 延迟出牌，模拟思考
-    const handCounts = game.hands.map(h => h.length);
-    const aiHand = game.hands[currentSeat];
-
-    const decision = aiDecide({
-      hand: aiHand,
-      level: game.level,
-      mySeat: currentSeat,
-      lastPlay: game.lastPlay,
-      lastPlayBy: game.lastPlayBy,
-      handCounts,
-      finished: game.finished,
-      roundPass: game.roundPass,
+    const decision = aiDecide(buildAIDecisionContext(game, currentSeat, {
       difficulty: aiPlayer.difficulty,
-    });
+      proTactics: true,
+    }));
 
-    // 计算思考延迟
-    const baseDelay = { easy: 1200, medium: 900, hard: 700, master: 500 }[aiPlayer.difficulty];
-    const delay = baseDelay + Math.random() * 300;
+    // 计算思考延迟：统一取四档配置（不再在 UI 侧硬编码）
+    const delay = getAIConfig(aiPlayer.difficulty).thinkDelay + Math.random() * 300;
 
     aiTimerRef.current = setTimeout(() => {
       setGame((prev) => {
